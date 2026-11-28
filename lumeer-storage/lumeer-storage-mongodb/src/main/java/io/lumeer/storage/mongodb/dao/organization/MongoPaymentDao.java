@@ -109,6 +109,18 @@ public class MongoPaymentDao extends MongoOrganizationScopedDao implements Payme
    }
 
    @Override
+   public void deletePayment(final String organizationId, final String id) {
+      try {
+         final Payment payment = databaseCollection(organizationId).findOneAndDelete(MongoFilters.idFilter(id));
+         if (payment == null) {
+            throw new StorageException("Payment '" + id + "' has not been deleted.");
+         }
+      } catch (MongoException ex) {
+         throw new StorageException("Cannot delete payment " + id, ex);
+      }
+   }
+
+   @Override
    public Payment getPayment(final String organizationId, final String paymentId) {
       return databaseCollection(organizationId).find(paymentIdFilter(paymentId)).first();
    }

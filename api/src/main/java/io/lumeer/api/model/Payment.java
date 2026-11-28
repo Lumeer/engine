@@ -210,8 +210,27 @@ public class Payment {
    @JsonIgnore
    public Integer getParamInt(PaymentParam param, int defaultValue) {
       var object = getParam(param);
+      if (object instanceof Number) {
+         return ((Number) object).intValue();
+      }
       if (object != null) {
-         return Integer.parseInt(String.valueOf(object));
+         try {
+            return Integer.parseInt(String.valueOf(object).trim());
+         } catch (NumberFormatException e) {
+            return defaultValue;
+         }
+      }
+      return defaultValue;
+   }
+
+   @JsonIgnore
+   public boolean getParamBoolean(PaymentParam param, boolean defaultValue) {
+      var object = getParam(param);
+      if (object instanceof Boolean) {
+         return (Boolean) object;
+      }
+      if (object != null) {
+         return Boolean.parseBoolean(String.valueOf(object).trim());
       }
       return defaultValue;
    }
@@ -281,7 +300,13 @@ public class Payment {
       MAX_CREATED_RECORDS("maxCreatedRecords"),
       MAX_VIEW_READ_RECORDS("maxViewReadRecords"),
       AUTOMATION_TIMEOUT("automationTimeout"),
-      AUDIT_DAYS("auditDays");
+      AUDIT_DAYS("auditDays"),
+      PROJECTS("projects"),
+      FILES("files"),
+      DOCUMENTS("documents"),
+      RULES_PER_COLLECTION("rulesPerCollection"),
+      FUNCTIONS_PER_COLLECTION("functionsPerCollection"),
+      GROUPS("groups");
 
       private final String value;
 

@@ -62,6 +62,7 @@ import io.lumeer.storage.api.dao.context.DaoContextSnapshot;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -161,8 +162,23 @@ public class PermissionsChecker {
    }
 
    public boolean hasSystemPermission() {
-      List<String> adminEmails = configurationProducer.getArray(DefaultConfigurationProducer.ADMIN_USER_EMAILS);
-      return adminEmails.contains(authenticatedUser.getUserEmail());
+      return isSystemAdmin(authenticatedUser.getUserEmail());
+   }
+
+   /**
+    * Checks whether the email belongs to an administrator of the whole system. Whitespace around the configured emails and letter case are ignored.
+    *
+    * @param email email of the user to check
+    * @return whether the user is listed among the system administrators.
+    */
+   public boolean isSystemAdmin(final String email) {
+      if (email == null || email.isBlank()) {
+         return false;
+      }
+
+      final String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+      return configurationProducer.getArray(DefaultConfigurationProducer.ADMIN_USER_EMAILS).stream()
+                                  .anyMatch(adminEmail -> adminEmail.trim().toLowerCase(Locale.ROOT).equals(normalizedEmail));
    }
 
    /**

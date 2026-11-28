@@ -472,6 +472,7 @@ public class UserFacade extends AbstractFacade {
 
    public User getCurrentUser() {
       User user = authenticatedUser.getCurrentUser();
+      user.setAdmin(permissionsChecker.hasSystemPermission());
 
       DefaultWorkspace defaultWorkspace = user.getDefaultWorkspace();
       if (defaultWorkspace == null || defaultWorkspace.getOrganizationId() == null || defaultWorkspace.getProjectId() == null) {
@@ -547,6 +548,7 @@ public class UserFacade extends AbstractFacade {
       userCache.updateUser(updatedUser.getEmail(), updatedUser);
 
       logUserVerified(currentUser, updatedUser);
+      updatedUser.setAdmin(permissionsChecker.hasSystemPermission());
 
       return updatedUser;
    }

@@ -36,6 +36,9 @@ public interface PaymentDao extends OrganizationScopedDao {
    /* Uses payment id */
    Payment updatePayment(final String organizationId, final Payment payment);
 
+   /* Uses database id */
+   void deletePayment(final String organizationId, final String id);
+
    Payment getPayment(final String organizationId, final String paymentId);
 
    Payment getPaymentByDbId(final String organizationId, final String id);
