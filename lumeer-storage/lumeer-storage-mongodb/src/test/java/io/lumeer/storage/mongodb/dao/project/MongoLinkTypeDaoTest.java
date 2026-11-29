@@ -332,4 +332,24 @@ public class MongoLinkTypeDaoTest extends MongoDbTestBase {
       assertThat(stored.getName()).isEqualTo(NAME);
       assertThat(stored.getVersion()).isEqualTo(version + 2);
    }
+
+   @Test
+   public void testUpdateRuleJsWithDotInRuleId() {
+      final String ruleId = "1609919287010:0.04789023169553741";
+      DataDocument configuration = new DataDocument(BlocklyRule.BLOCKLY_JS, "old").append(BlocklyRule.BLOCKLY_XML, "<xml/>");
+      Map<String, Rule> rules = new HashMap<>(Map.of(ruleId, new Rule("rule", Rule.RuleType.BLOCKLY, Rule.RuleTiming.CREATE, configuration)));
+      LinkType linkType = new LinkType(NAME, Arrays.asList(COLLECTION_ID1, COLLECTION_ID2), new ArrayList<>(), rules, null, null);
+      String id = linkTypeDao.createLinkType(linkType).getId();
+      long version = linkTypeDao.getLinkType(id).getVersion();
+
+      assertThat(linkTypeDao.updateRuleJs(id, ruleId, "other", "new")).isFalse();
+      assertThat(linkTypeDao.updateRuleJs(id, ruleId, "old", "new")).isTrue();
+      assertThat(linkTypeDao.updateRuleJs(id, ruleId, "old", "newer")).isFalse();
+
+      LinkType stored = linkTypeDao.getLinkType(id);
+      BlocklyRule rule = new BlocklyRule(stored.getRules().get(ruleId));
+      assertThat(rule.getJs()).isEqualTo("new");
+      assertThat(rule.getXml()).isEqualTo("<xml/>");
+      assertThat(stored.getVersion()).isEqualTo(version + 1);
+   }
 }

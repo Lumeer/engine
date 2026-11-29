@@ -26,7 +26,6 @@ import io.lumeer.api.model.CollectionPurposeType;
 import io.lumeer.api.model.Project;
 import io.lumeer.api.model.ResourceType;
 import io.lumeer.api.model.common.Resource;
-import io.lumeer.api.model.rule.BlocklyRule;
 import io.lumeer.engine.api.event.CreateResource;
 import io.lumeer.engine.api.event.RemoveResource;
 import io.lumeer.engine.api.event.UpdateResource;
@@ -40,8 +39,8 @@ import io.lumeer.storage.mongodb.codecs.AttributeCodec;
 import io.lumeer.storage.mongodb.codecs.CollectionCodec;
 import io.lumeer.storage.mongodb.codecs.CollectionPurposeCodec;
 import io.lumeer.storage.mongodb.codecs.FunctionCodec;
-import io.lumeer.storage.mongodb.codecs.RuleCodec;
 import io.lumeer.storage.mongodb.util.MongoFilters;
+import io.lumeer.storage.mongodb.util.RuleJsUpdate;
 
 import com.mongodb.MongoException;
 import com.mongodb.client.FindIterable;
@@ -197,11 +196,8 @@ public class MongoCollectionDao extends MongoProjectScopedDao implements Collect
 
    @Override
    public boolean updateRuleJs(final String id, final String ruleId, final String originalJs, final String js) {
-      final String path = CollectionCodec.RULES + "." + ruleId + "." + RuleCodec.CONFIGURATION + "." + BlocklyRule.BLOCKLY_JS;
       try {
-         final Bson filter = Filters.and(idFilter(id), Filters.eq(path, originalJs));
-         final Bson update = Updates.combine(Updates.set(path, js), Updates.inc(CollectionCodec.VERSION, 1L));
-         return databaseCollection().updateOne(filter, update).getModifiedCount() == 1;
+         return RuleJsUpdate.update(database.getCollection(databaseCollectionName()), CollectionCodec.RULES, CollectionCodec.VERSION, id, ruleId, originalJs, js);
       } catch (MongoException ex) {
          throw new StorageException("Cannot update rule '" + ruleId + "' of collection '" + id + "'.", ex);
       }

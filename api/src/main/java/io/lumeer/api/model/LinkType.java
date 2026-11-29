@@ -202,6 +202,14 @@ public class LinkType implements WithId, HealthChecking, Updatable<LinkType>, At
       this.rules = rules;
    }
 
+   /**
+    * Whether the rules are set; {@link #getRules()} gives no rules also when a client left them out.
+    */
+   @JsonIgnore
+   public boolean hasRules() {
+      return rules != null;
+   }
+
    public void setPermissionsType(final LinkPermissionsType permissionsType) {
       this.permissionsType = permissionsType;
    }

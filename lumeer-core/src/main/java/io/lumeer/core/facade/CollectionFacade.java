@@ -35,6 +35,7 @@ import io.lumeer.api.model.User;
 import io.lumeer.api.model.View;
 import io.lumeer.api.model.common.AttributesResource;
 import io.lumeer.api.model.rule.AutoLinkRule;
+import io.lumeer.api.model.rule.CreatedRule;
 import io.lumeer.api.model.rule.CronRule;
 import io.lumeer.api.util.CollectionUtil;
 import io.lumeer.api.util.ResourceUtils;
@@ -49,6 +50,7 @@ import io.lumeer.core.task.RuleTask;
 import io.lumeer.core.task.TaskExecutor;
 import io.lumeer.core.util.CodeGenerator;
 import io.lumeer.core.util.DocumentUtils;
+import io.lumeer.core.util.RuleIds;
 import io.lumeer.engine.api.exception.UnsuccessfulOperationException;
 import io.lumeer.storage.api.dao.CollectionDao;
 import io.lumeer.storage.api.dao.DataDao;
@@ -76,6 +78,7 @@ import java.util.stream.Collectors;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.NotFoundException;
 
 @RequestScoped
 public class CollectionFacade extends AbstractFacade {
@@ -169,8 +172,21 @@ public class CollectionFacade extends AbstractFacade {
       return updateCollection(collectionId, collection, false);
    }
 
-   public Collection updateCollection(final String collectionId, final Collection collection, final boolean skipFceLimits) {
+   /**
+    * Updates the collection as a client sends it. Rules have their own endpoints, the update keeps the stored rules and
+    * applies only their deletions (older clients delete rules this way).
+    */
+   public Collection updateCollectionKeepingRules(final String collectionId, final Collection collection) {
       final Collection storedCollection = collectionDao.getCollectionById(collectionId);
+      collection.setRules(RuleIds.keepStored(storedCollection.getRules(), collection.hasRules() ? collection.getRules() : null));
+      return updateCollection(storedCollection, collection, false);
+   }
+
+   public Collection updateCollection(final String collectionId, final Collection collection, final boolean skipFceLimits) {
+      return updateCollection(collectionDao.getCollectionById(collectionId), collection, skipFceLimits);
+   }
+
+   private Collection updateCollection(final Collection storedCollection, final Collection collection, final boolean skipFceLimits) {
       permissionsChecker.checkRole(storedCollection, RoleType.Read);
 
       if (!skipFceLimits) {
@@ -219,13 +235,46 @@ public class CollectionFacade extends AbstractFacade {
       collection.setLastAttributeNum(storedCollection.getLastAttributeNum());
    }
 
-   public Collection upsertRule(final String collectionId, final String ruleId, final Rule rule) {
+   /**
+    * Creates the rule under an id generated here.
+    */
+   public CreatedRule<Collection> createRule(final String collectionId, final Rule rule) {
+      final String ruleId = RuleIds.generate();
+      return new CreatedRule<>(ruleId, storeRule(collectionId, ruleId, rule, false));
+   }
+
+   /**
+    * Updates an existing rule.
+    */
+   public Collection updateRule(final String collectionId, final String ruleId, final Rule rule) {
+      return storeRule(collectionId, ruleId, rule, true);
+   }
+
+   public Collection deleteRule(final String collectionId, final String ruleId) {
+      final Collection collection = collectionDao.getCollectionById(collectionId);
+      permissionsChecker.checkRole(collection, RoleType.TechConfig);
+
+      final Collection originalCollection = collection.copy();
+      final Map<String, Rule> rules = Objects.requireNonNullElse(collection.getRules(), new HashMap<>());
+      if (rules.remove(ruleId) == null) {
+         return mapCollection(collection);
+      }
+      collection.setRules(rules);
+      mapResourceUpdateValues(collection);
+
+      return mapCollection(collectionDao.updateCollection(collection.getId(), collection, originalCollection));
+   }
+
+   private Collection storeRule(final String collectionId, final String ruleId, final Rule rule, final boolean existing) {
       final Collection collection = collectionDao.getCollectionById(collectionId);
       permissionsChecker.checkRole(collection, RoleType.TechConfig);
 
       final Collection originalCollection = collection.copy();
 
       Map<String, Rule> rules = Objects.requireNonNullElse(collection.getRules(), new HashMap<>());
+      if (existing && !rules.containsKey(ruleId)) {
+         throw new NotFoundException("Rule '" + ruleId + "' does not exist.");
+      }
 
       Rule originalRule = rules.get(ruleId);
       rule.checkConfiguration(originalRule);

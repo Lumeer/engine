@@ -26,11 +26,13 @@ import io.lumeer.api.model.ImportedCollection;
 import io.lumeer.api.model.Permission;
 import io.lumeer.api.model.Permissions;
 import io.lumeer.api.model.Rule;
+import io.lumeer.api.model.rule.CreatedRule;
 import io.lumeer.core.facade.AuditFacade;
 import io.lumeer.core.facade.CollectionFacade;
 import io.lumeer.core.facade.ImportFacade;
 import io.lumeer.remote.rest.annotation.HealthCheck;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -79,6 +81,8 @@ public class CollectionService extends AbstractService {
    @POST
    @HealthCheck
    public Collection createCollection(Collection collection) {
+      // rules have their own endpoints
+      collection.setRules(new HashMap<>());
       return collectionFacade.createCollection(collection);
    }
 
@@ -86,7 +90,7 @@ public class CollectionService extends AbstractService {
    @Path("{collectionId:[0-9a-fA-F]{24}}")
    @HealthCheck
    public Collection updateCollection(@PathParam("collectionId") String collectionId, Collection collection) {
-      return collectionFacade.updateCollection(collectionId, collection);
+      return collectionFacade.updateCollectionKeepingRules(collectionId, collection);
    }
 
    @DELETE
@@ -155,10 +159,22 @@ public class CollectionService extends AbstractService {
       return Response.ok().link(getParentUri(attributeId), "parent").build();
    }
 
+   @POST
+   @Path("{collectionId:[0-9a-fA-F]{24}}/rule")
+   public CreatedRule<Collection> createRule(@PathParam("collectionId") String collectionId, Rule rule) {
+      return collectionFacade.createRule(collectionId, rule);
+   }
+
    @PUT
    @Path("{collectionId:[0-9a-fA-F]{24}}/rule/{ruleId}")
-   public Collection upsertRule(@PathParam("collectionId") String collectionId, @PathParam("ruleId") final String ruleId, Rule rule) {
-      return collectionFacade.upsertRule(collectionId, ruleId, rule);
+   public Collection updateRule(@PathParam("collectionId") String collectionId, @PathParam("ruleId") final String ruleId, Rule rule) {
+      return collectionFacade.updateRule(collectionId, ruleId, rule);
+   }
+
+   @DELETE
+   @Path("{collectionId:[0-9a-fA-F]{24}}/rule/{ruleId}")
+   public Collection deleteRule(@PathParam("collectionId") String collectionId, @PathParam("ruleId") final String ruleId) {
+      return collectionFacade.deleteRule(collectionId, ruleId);
    }
 
    @POST

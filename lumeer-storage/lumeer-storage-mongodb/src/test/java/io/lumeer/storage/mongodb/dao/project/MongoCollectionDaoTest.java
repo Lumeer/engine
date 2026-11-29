@@ -42,8 +42,11 @@ import io.lumeer.storage.api.exception.StorageException;
 import io.lumeer.storage.api.query.DatabaseQuery;
 import io.lumeer.storage.api.query.SearchSuggestionQuery;
 import io.lumeer.storage.mongodb.MongoDbTestBase;
+import io.lumeer.storage.mongodb.codecs.CollectionCodec;
 import io.lumeer.storage.mongodb.util.MongoFilters;
 
+import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Updates;
 import org.bson.types.ObjectId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -437,5 +440,54 @@ public class MongoCollectionDaoTest extends MongoDbTestBase {
       assertThat(attribute.getName()).isEqualTo(ATTRIBUTE1_NAME);
       assertThat(stored.getName()).isEqualTo(NAME);
       assertThat(stored.getVersion()).isEqualTo(version + 2);
+   }
+
+   @Test
+   public void testUpdateRuleJsWithDotInRuleId() {
+      // old rules have ids like this one, a field path cannot address them
+      final String ruleId = "1609919287010:0.04789023169553741";
+      Collection collection = prepareCollection(CODE, NAME);
+      DataDocument configuration = new DataDocument(BlocklyRule.BLOCKLY_JS, "old").append(BlocklyRule.BLOCKLY_XML, "<xml/>");
+      DataDocument otherConfiguration = new DataDocument(BlocklyRule.BLOCKLY_JS, "other js").append(BlocklyRule.BLOCKLY_XML, "<other/>");
+      collection.setRules(new HashMap<>(Map.of(
+            ruleId, new Rule("rule", Rule.RuleType.BLOCKLY, Rule.RuleTiming.CREATE, configuration),
+            "r2", new Rule("other rule", Rule.RuleType.BLOCKLY, Rule.RuleTiming.UPDATE, otherConfiguration))));
+      String id = collectionDao.createCollection(collection).getId();
+      long version = collectionDao.getCollectionById(id).getVersion();
+
+      assertThat(collectionDao.updateRuleJs(id, ruleId, "other", "new")).isFalse();
+      assertThat(collectionDao.updateRuleJs(id, "1609919287010:0.1", "old", "new")).isFalse();
+      assertThat(collectionDao.updateRuleJs(id, ruleId, "old", "new")).isTrue();
+      assertThat(collectionDao.updateRuleJs(id, ruleId, "old", "newer")).isFalse();
+
+      Collection stored = collectionDao.getCollectionById(id);
+      assertThat(stored.getRules()).containsOnlyKeys(ruleId, "r2");
+      BlocklyRule rule = new BlocklyRule(stored.getRules().get(ruleId));
+      assertThat(rule.getJs()).isEqualTo("new");
+      assertThat(rule.getXml()).isEqualTo("<xml/>");
+      assertThat(rule.getRule().getName()).isEqualTo("rule");
+      assertThat(rule.getRule().getTiming()).isEqualTo(Rule.RuleTiming.CREATE);
+      BlocklyRule other = new BlocklyRule(stored.getRules().get("r2"));
+      assertThat(other.getJs()).isEqualTo("other js");
+      assertThat(other.getXml()).isEqualTo("<other/>");
+      assertThat(other.getRule().getTiming()).isEqualTo(Rule.RuleTiming.UPDATE);
+      assertThat(stored.getName()).isEqualTo(NAME);
+      assertThat(stored.getVersion()).isEqualTo(version + 1);
+   }
+
+   @Test
+   public void testUpdateRuleJsWithDotInRuleIdWithoutVersion() {
+      final String ruleId = "1609919287010:0.04789023169553741";
+      Collection collection = prepareCollection(CODE, NAME);
+      collection.setRules(new HashMap<>(Map.of(ruleId, new Rule("rule", Rule.RuleType.BLOCKLY, Rule.RuleTiming.CREATE, new DataDocument(BlocklyRule.BLOCKLY_JS, "old")))));
+      String id = collectionDao.createCollection(collection).getId();
+      // documents of old collections may have no version
+      database.getCollection(collectionDao.databaseCollectionName()).updateOne(Filters.eq("_id", new ObjectId(id)), Updates.unset(CollectionCodec.VERSION));
+
+      assertThat(collectionDao.updateRuleJs(id, ruleId, "old", "new")).isTrue();
+
+      Collection stored = collectionDao.getCollectionById(id);
+      assertThat(new BlocklyRule(stored.getRules().get(ruleId)).getJs()).isEqualTo("new");
+      assertThat(stored.getVersion()).isEqualTo(1L);
    }
 }

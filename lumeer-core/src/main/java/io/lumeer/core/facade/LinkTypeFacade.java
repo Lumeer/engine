@@ -30,6 +30,7 @@ import io.lumeer.api.model.ResourceType;
 import io.lumeer.api.model.RoleType;
 import io.lumeer.api.model.Rule;
 import io.lumeer.api.model.common.AttributesResource;
+import io.lumeer.api.model.rule.CreatedRule;
 import io.lumeer.api.util.CollectionUtil;
 import io.lumeer.api.util.ResourceUtils;
 import io.lumeer.core.adapter.LinkTypeAdapter;
@@ -37,6 +38,7 @@ import io.lumeer.core.adapter.ResourceAdapter;
 import io.lumeer.core.exception.BadFormatException;
 import io.lumeer.core.exception.NoPermissionException;
 import io.lumeer.core.facade.conversion.ConversionFacade;
+import io.lumeer.core.util.RuleIds;
 import io.lumeer.storage.api.dao.CollectionDao;
 import io.lumeer.storage.api.dao.LinkDataDao;
 import io.lumeer.storage.api.dao.LinkInstanceDao;
@@ -55,6 +57,7 @@ import java.util.stream.Collectors;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.NotFoundException;
 
 @RequestScoped
 public class LinkTypeFacade extends AbstractFacade {
@@ -139,8 +142,21 @@ public class LinkTypeFacade extends AbstractFacade {
       return updateLinkType(id, linkType, false);
    }
 
+   /**
+    * Updates the link type as a client sends it. Rules have their own endpoints, the update keeps the stored rules and
+    * applies only their deletions (older clients delete rules this way).
+    */
+   public LinkType updateLinkTypeKeepingRules(final String id, final LinkType linkType) {
+      final LinkType storedLinkType = checkLinkTypePermission(id, RoleType.Read);
+      linkType.setRules(RuleIds.keepStored(storedLinkType.getRules(), linkType.hasRules() ? linkType.getRules() : null));
+      return updateLinkType(storedLinkType, linkType, false);
+   }
+
    public LinkType updateLinkType(String id, LinkType linkType, final boolean skipFceLimits) {
-      LinkType storedLinkType = checkLinkTypePermission(id, RoleType.Read);
+      return updateLinkType(checkLinkTypePermission(id, RoleType.Read), linkType, skipFceLimits);
+   }
+
+   private LinkType updateLinkType(final LinkType storedLinkType, final LinkType linkType, final boolean skipFceLimits) {
       if (!storedLinkType.getCollectionIds().containsAll(linkType.getCollectionIds())) {
          throw new BadFormatException("Can not change LinkType collectionIds property");
       }
@@ -161,7 +177,7 @@ public class LinkTypeFacade extends AbstractFacade {
       keepUnmodifiableFields(updatingLinkType, storedLinkType);
       mapLinkTypeUpdateValues(linkType);
 
-      return mapLinkTypeData(linkTypeDao.updateLinkType(id, updatingLinkType, storedLinkType));
+      return mapLinkTypeData(linkTypeDao.updateLinkType(storedLinkType.getId(), updatingLinkType, storedLinkType));
    }
 
    public LinkType updateLinkTypeRules(String id, LinkType linkType, final boolean skipFceLimits) {
@@ -318,12 +334,44 @@ public class LinkTypeFacade extends AbstractFacade {
       return attributes;
    }
 
-   public LinkType upsertRule(final String linkTypeId, final String ruleId, final Rule rule) {
+   /**
+    * Creates the rule under an id generated here.
+    */
+   public CreatedRule<LinkType> createRule(final String linkTypeId, final Rule rule) {
+      final String ruleId = RuleIds.generate();
+      return new CreatedRule<>(ruleId, storeRule(linkTypeId, ruleId, rule, false));
+   }
+
+   /**
+    * Updates an existing rule.
+    */
+   public LinkType updateRule(final String linkTypeId, final String ruleId, final Rule rule) {
+      return storeRule(linkTypeId, ruleId, rule, true);
+   }
+
+   public LinkType deleteRule(final String linkTypeId, final String ruleId) {
+      final LinkType linkType = checkLinkTypePermission(linkTypeId, RoleType.TechConfig);
+
+      final LinkType originalLinkType = new LinkType(linkType);
+      final Map<String, Rule> rules = Objects.requireNonNullElse(linkType.getRules(), new HashMap<>());
+      if (rules.remove(ruleId) == null) {
+         return mapLinkTypeData(linkType);
+      }
+      linkType.setRules(rules);
+      mapLinkTypeUpdateValues(linkType);
+
+      return mapLinkTypeData(linkTypeDao.updateLinkType(linkType.getId(), linkType, originalLinkType));
+   }
+
+   private LinkType storeRule(final String linkTypeId, final String ruleId, final Rule rule, final boolean existing) {
       final LinkType linkType = checkLinkTypePermission(linkTypeId, RoleType.TechConfig);
 
       LinkType originalLinkType = new LinkType(linkType);
 
       Map<String, Rule> rules = Objects.requireNonNullElse(linkType.getRules(), new HashMap<>());
+      if (existing && !rules.containsKey(ruleId)) {
+         throw new NotFoundException("Rule '" + ruleId + "' does not exist.");
+      }
 
       Rule originalRule = rules.get(ruleId);
       rule.checkConfiguration(originalRule);

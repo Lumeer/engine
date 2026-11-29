@@ -318,6 +318,37 @@ public class AutomationCodeMigrationFacadeIT extends IntegrationTestBase {
    }
 
    @Test
+   public void migratesRulesWithADotInTheirIdAndWithoutTheImport() {
+      // old rules have ids like this one, the old blocks imported the lumeer bridge only when they called it
+      final String ruleId = "1609919287010:0.04789023169553741";
+      final String legacyRule = "var i, newRecord;\n\n\nlumeer_set(i, (/** MomentJs **/ moment(((new Date()))).add((1), 'months').toDate()).toISOString());\n";
+      final String migratedRule = "var i, newRecord;\n\n\nvar lumeer = Polyglot.import('lumeer');\n\nlumeer_set(i, (new Date(lumeer.changeDate(((new Date())), 'add', (1), 'months'))).toISOString());\n";
+      final Project project = createProject(organization1, "MIGP4");
+      collectionDao.setProject(project);
+      final Collection collection = new Collection("c4", "c4", "fa-cube", "#ff0000", null);
+      collection.setRules(new HashMap<>(Map.of(ruleId, blocklyRule("Old", Rule.RuleTiming.CREATE, legacyRule))));
+      final Collection created = collectionDao.createCollection(collection);
+      linkTypeDao.setProject(project);
+      final LinkType linkType = linkTypeDao.createLinkType(new LinkType("lt4", List.of(created.getId(), created.getId()), new ArrayList<>(),
+            new HashMap<>(Map.of(ruleId, blocklyRule("Old link", Rule.RuleTiming.CREATE, legacyRule))), null, null));
+
+      final AutomationCodeMigrationReport report = migrationFacade.migrateProject(organization1.getId(), project.getId());
+
+      assertThat(report.getErrors()).isEmpty();
+      assertThat(items(report, project)).containsExactly("rule Old link of link type: MIGRATED", "rule Old of collection: MIGRATED");
+      final Collection stored = storedCollection(project, created.getId());
+      assertThat(stored.getRules()).containsOnlyKeys(ruleId);
+      assertThat(ruleJs(stored, ruleId)).isEqualTo(migratedRule);
+      assertThat(new BlocklyRule(stored.getRules().get(ruleId)).getXml()).isEqualTo(XML);
+      assertThat(stored.getVersion()).isEqualTo(created.getVersion() + 1);
+      final LinkType storedLinkType = storedLinkType(project, linkType.getId());
+      assertThat(storedLinkType.getRules()).containsOnlyKeys(ruleId);
+      assertThat(new BlocklyRule(storedLinkType.getRules().get(ruleId)).getJs()).isEqualTo(migratedRule);
+
+      assertThat(items(migrationFacade.migrateProject(organization1.getId(), project.getId()), project)).isEmpty();
+   }
+
+   @Test
    public void migratedRuleGivesTheSameResult() throws InterruptedException {
       final String before = createDocumentAndRead();
       migrationFacade.migrateProject(organization1.getId(), project1.getId());

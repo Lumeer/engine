@@ -23,11 +23,13 @@ import io.lumeer.api.model.Attribute;
 import io.lumeer.api.model.AuditRecord;
 import io.lumeer.api.model.LinkType;
 import io.lumeer.api.model.Rule;
+import io.lumeer.api.model.rule.CreatedRule;
 import io.lumeer.core.facade.AuditFacade;
 import io.lumeer.core.facade.LinkTypeFacade;
 import io.lumeer.remote.rest.annotation.HealthCheck;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.RequestScoped;
@@ -70,6 +72,8 @@ public class LinkTypeService extends AbstractService {
    @POST
    @HealthCheck
    public LinkType createLinkType(LinkType linkType) {
+      // rules have their own endpoints
+      linkType.setRules(new HashMap<>());
       return linkTypeFacade.createLinkType(linkType);
    }
 
@@ -77,7 +81,7 @@ public class LinkTypeService extends AbstractService {
    @Path("{linkTypeId:[0-9a-fA-F]{24}}")
    @HealthCheck
    public LinkType updateLinkType(@PathParam("linkTypeId") String id, LinkType linkType) {
-      return linkTypeFacade.updateLinkType(id, linkType);
+      return linkTypeFacade.updateLinkTypeKeepingRules(id, linkType);
    }
 
    @DELETE
@@ -99,10 +103,22 @@ public class LinkTypeService extends AbstractService {
       return linkTypeFacade.getAllLinkTypes();
    }
 
+   @POST
+   @Path("{linkTypeId:[0-9a-fA-F]{24}}/rule")
+   public CreatedRule<LinkType> createRule(@PathParam("linkTypeId") String linkTypeId, Rule rule) {
+      return linkTypeFacade.createRule(linkTypeId, rule);
+   }
+
    @PUT
    @Path("{linkTypeId:[0-9a-fA-F]{24}}/rule/{ruleId}")
-   public LinkType upsertRule(@PathParam("linkTypeId") String linkTypeId, @PathParam("ruleId") String ruleId, Rule rule) {
-      return linkTypeFacade.upsertRule(linkTypeId, ruleId, rule);
+   public LinkType updateRule(@PathParam("linkTypeId") String linkTypeId, @PathParam("ruleId") String ruleId, Rule rule) {
+      return linkTypeFacade.updateRule(linkTypeId, ruleId, rule);
+   }
+
+   @DELETE
+   @Path("{linkTypeId:[0-9a-fA-F]{24}}/rule/{ruleId}")
+   public LinkType deleteRule(@PathParam("linkTypeId") String linkTypeId, @PathParam("ruleId") String ruleId) {
+      return linkTypeFacade.deleteRule(linkTypeId, ruleId);
    }
 
    @POST

@@ -39,6 +39,7 @@ import io.lumeer.api.model.UserNotification;
 import io.lumeer.api.model.common.Resource;
 import io.lumeer.api.model.function.Function;
 import io.lumeer.api.model.rule.AutoLinkRule;
+import io.lumeer.api.model.rule.CreatedRule;
 import io.lumeer.core.WorkspaceKeeper;
 import io.lumeer.core.auth.AuthenticatedUser;
 import io.lumeer.core.auth.PermissionCheckerUtil;
@@ -86,6 +87,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.NotFoundException;
 
 @ExtendWith(ArquillianExtension.class)
 public class CollectionFacadeIT extends IntegrationTestBase {
@@ -301,6 +303,50 @@ public class CollectionFacadeIT extends IntegrationTestBase {
       assertThat(storedCollection).isNotNull();
       assertThat(storedCollection.getName()).isEqualTo(NAME);
       assertThat(storedCollection.getPermissions().getUserPermissions()).containsOnly(userPermission);
+   }
+
+   @Test
+   public void testRules() {
+      final String oldId = "1609919287010:0.04789023169553741";
+      Collection collection = prepareCollection(CODE);
+      collection.getPermissions().updateUserPermissions(userPermission);
+      collection.getPermissions().updateGroupPermissions(groupPermission);
+      collection.setRules(new HashMap<>(Map.of(oldId, emptyBlocklyRule("old"))));
+      String collectionId = collectionDao.createCollection(collection).getId();
+      setCollectionGroupRoles(collectionDao.getCollectionById(collectionId), Set.of(new Role(RoleType.Read), new Role(RoleType.Manage), new Role(RoleType.TechConfig)));
+
+      // the server generates the ids of new rules
+      CreatedRule<Collection> created = collectionFacade.createRule(collectionId, emptyBlocklyRule("created"));
+      assertThat(Rule.isValidId(created.getRuleId())).isTrue();
+      assertThat(created.getResource().getRules().get(created.getRuleId()).getName()).isEqualTo("created");
+
+      // only existing rules can be updated, also the old ones with a dot in their id
+      assertThatThrownBy(() -> collectionFacade.updateRule(collectionId, "r2", emptyBlocklyRule("new"))).isInstanceOf(NotFoundException.class);
+      collectionFacade.updateRule(collectionId, oldId, emptyBlocklyRule("edited"));
+      assertThat(collectionDao.getCollectionById(collectionId).getRules()).containsOnlyKeys(oldId, created.getRuleId());
+
+      // an update from a client keeps the rules, it can only delete them
+      Collection update = prepareCollection(CODE);
+      update.setRules(new HashMap<>(Map.of(oldId, emptyBlocklyRule("changed"), "new", emptyBlocklyRule("new"))));
+      collectionFacade.updateCollectionKeepingRules(collectionId, update);
+      Collection stored = collectionDao.getCollectionById(collectionId);
+      assertThat(stored.getRules()).containsOnlyKeys(oldId);
+      assertThat(stored.getRules().get(oldId).getName()).isEqualTo("edited");
+
+      Collection withoutRules = prepareCollection(CODE);
+      withoutRules.setRules(null);
+      collectionFacade.updateCollectionKeepingRules(collectionId, withoutRules);
+      assertThat(collectionDao.getCollectionById(collectionId).getRules()).containsOnlyKeys(oldId);
+
+      // deleting
+      collectionFacade.createRule(collectionId, emptyBlocklyRule("other"));
+      Collection afterDelete = collectionFacade.deleteRule(collectionId, oldId);
+      assertThat(afterDelete.getRules()).hasSize(1).doesNotContainKey(oldId);
+      assertThat(collectionFacade.deleteRule(collectionId, oldId).getRules()).hasSize(1);
+   }
+
+   private static Rule emptyBlocklyRule(final String name) {
+      return new Rule(name, Rule.RuleType.BLOCKLY, Rule.RuleTiming.CREATE, new DataDocument());
    }
 
    @Test
