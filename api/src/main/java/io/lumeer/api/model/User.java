@@ -58,6 +58,7 @@ public class User implements HealthChecking {
    public static final String HINTS = "hints";
    public static final String TIME_ZONE = "timeZone";
    public static final String ONBOARDING = "onboarding";
+   public static final String ADMIN = "admin";
 
    @JsonView(UserViews.DefaultView.class)
    private String id;
@@ -126,6 +127,11 @@ public class User implements HealthChecking {
    @JsonView(UserViews.DefaultView.class)
    @JsonProperty(ONBOARDING)
    private UserOnboarding onboarding;
+
+   /* computed from the server configuration, never stored and never accepted from a client */
+   @JsonView(UserViews.FullView.class)
+   @JsonProperty(value = ADMIN, access = JsonProperty.Access.READ_ONLY)
+   private boolean admin = false;
 
    public User(final String email) {
       this.email = email;
@@ -379,6 +385,14 @@ public class User implements HealthChecking {
    @Override
    public int hashCode() {
       return Objects.hash(id);
+   }
+
+   public boolean isAdmin() {
+      return admin;
+   }
+
+   public void setAdmin(final boolean admin) {
+      this.admin = admin;
    }
 
    public void setLastLoggedIn(final ZonedDateTime lastLoggedIn) {

@@ -32,7 +32,7 @@ class PaymentAdapter(private val paymentDao: PaymentDao, private val paymentCach
    fun computeServiceLimits(organization: Organization, skipPayments: Boolean = false): ServiceLimits {
       val payment = getCurrentPayment(organization)
       val validUntil = getValidUntil(getFutureContinuousPayments(organization, Date()))
-      if (payment != null && validUntil != null && payment.serviceLevel == Payment.ServiceLevel.BASIC) {
+      if (payment != null && validUntil != null && isPaidLevel(payment)) {
          return computeServiceLimits(payment, validUntil)
       }
       return if (skipPayments) {
@@ -44,7 +44,7 @@ class PaymentAdapter(private val paymentDao: PaymentDao, private val paymentCach
       val payment = getPaymentAt(organization, date)
       val validUntil = getValidUntil(getFutureContinuousPayments(organization, date))
       if (payment != null && validUntil != null) {
-         if (payment.serviceLevel == Payment.ServiceLevel.BASIC) {
+         if (isPaidLevel(payment)) {
             return computeServiceLimits(payment, validUntil)
          }
       }
@@ -85,18 +85,27 @@ class PaymentAdapter(private val paymentDao: PaymentDao, private val paymentCach
    }
 
    private fun computeServiceLimits(payment: Payment, validUntil: Date): ServiceLimits {
-      val fileSizeDb = payment.getParamInt(Payment.PaymentParam.MAX_CREATED_RECORDS, ServiceLimits.BASIC_LIMITS.fileSizeMb)
-      val auditDays = payment.getParamInt(Payment.PaymentParam.AUDIT_DAYS, ServiceLimits.BASIC_LIMITS.auditDays)
-      val maxCreatedRecords = payment.getParamInt(Payment.PaymentParam.MAX_CREATED_RECORDS, ServiceLimits.BASIC_LIMITS.maxCreatedRecords)
-      val maxViewReadRecords = payment.getParamInt(Payment.PaymentParam.MAX_VIEW_READ_RECORDS, ServiceLimits.BASIC_LIMITS.maxViewReadRecords)
-      val automationTimeout = payment.getParamInt(Payment.PaymentParam.AUTOMATION_TIMEOUT, ServiceLimits.BASIC_LIMITS.automationTimeout)
+      val defaults = ServiceLimits.BASIC_LIMITS
+      // only a corporate license can exceed the standard number of users
+      val users = if (payment.serviceLevel == Payment.ServiceLevel.CORPORATE) payment.users else defaults.users.coerceAtMost(payment.users)
       return ServiceLimits(
-         Payment.ServiceLevel.BASIC, ServiceLimits.BASIC_LIMITS.users.coerceAtMost(payment.users),
-         ServiceLimits.BASIC_LIMITS.projects, ServiceLimits.BASIC_LIMITS.files, ServiceLimits.BASIC_LIMITS.documents,
-         ServiceLimits.BASIC_LIMITS.dbSizeMb, validUntil, ServiceLimits.BASIC_LIMITS.rulesPerCollection,
-         ServiceLimits.BASIC_LIMITS.functionsPerCollection, ServiceLimits.BASIC_LIMITS.isGroups, fileSizeDb, auditDays, maxCreatedRecords,
-         maxViewReadRecords, automationTimeout
+         payment.serviceLevel, users,
+         payment.getParamInt(Payment.PaymentParam.PROJECTS, defaults.projects),
+         payment.getParamInt(Payment.PaymentParam.FILES, defaults.files),
+         payment.getParamInt(Payment.PaymentParam.DOCUMENTS, defaults.documents),
+         defaults.dbSizeMb, validUntil,
+         payment.getParamInt(Payment.PaymentParam.RULES_PER_COLLECTION, defaults.rulesPerCollection),
+         payment.getParamInt(Payment.PaymentParam.FUNCTIONS_PER_COLLECTION, defaults.functionsPerCollection),
+         payment.getParamBoolean(Payment.PaymentParam.GROUPS, defaults.isGroups),
+         payment.getParamInt(Payment.PaymentParam.FILE_SIZE_MB, defaults.fileSizeMb),
+         payment.getParamInt(Payment.PaymentParam.AUDIT_DAYS, defaults.auditDays),
+         payment.getParamInt(Payment.PaymentParam.MAX_CREATED_RECORDS, defaults.maxCreatedRecords),
+         payment.getParamInt(Payment.PaymentParam.MAX_VIEW_READ_RECORDS, defaults.maxViewReadRecords),
+         payment.getParamInt(Payment.PaymentParam.AUTOMATION_TIMEOUT, defaults.automationTimeout)
       )
    }
+
+   private fun isPaidLevel(payment: Payment) =
+      payment.serviceLevel == Payment.ServiceLevel.BASIC || payment.serviceLevel == Payment.ServiceLevel.CORPORATE
 
 }

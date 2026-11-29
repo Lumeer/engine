@@ -20,6 +20,7 @@ package io.lumeer.core.util.pdf
 
 import io.lumeer.core.pdf.PdfCreator
 import org.junit.jupiter.api.Test
+import java.io.File
 import java.io.FileOutputStream
 import software.amazon.awssdk.utils.StringInputStream
 
@@ -27,7 +28,10 @@ class PdfCreatorTest {
 
    @Test
    fun testPdfCreator() {
-      val fos = FileOutputStream("test.pdf")
+      // keep the generated file out of the sources, Maven runs tests in the module directory
+      val output = File("target", "test.pdf")
+      output.parentFile.mkdirs()
+      val fos = FileOutputStream(output)
 
       fos.use { fileInputStream ->
          val sis = StringInputStream("<html><head><style>\n" +
