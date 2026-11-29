@@ -28,7 +28,7 @@ class AutomationCodeMigrationReportTest {
 
     private fun item(project: String, status: Status, replacements: Int, legacyCallsLeft: List<String> = emptyList()) = Item(
         Location("o1", "ORG", project, project), "r", "rule", null, null, status,
-        List(replacements) { LegacyCodeMigration.Replacement("before", "after") }, legacyCallsLeft, null,
+        List(replacements) { LegacyCodeMigration.Replacement("before", "after") }, legacyCallsLeft,
     )
 
     @Test

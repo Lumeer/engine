@@ -109,11 +109,40 @@ class LegacyCodeMigrationTest {
     }
 
     @Test
-    fun skipsCodeWithoutTheLumeerVariable() {
-        val result = LegacyCodeMigration.migrate("x = formatMomentJsDate(d, 'YYYY', 'en');")
+    fun importsTheLumeerBridgeAfterTheDeclarations() {
+        val result = LegacyCodeMigration.migrate("var thisRecord;\nvar thisDocument;\n\n\nlumeer_set(thisRecord, (/** MomentJs **/ moment(((new Date()))).add((1), 'months').toDate()));\n")
+        assertThat(result.js).isEqualTo("var thisRecord;\nvar thisDocument;\n\n\nvar lumeer = Polyglot.import('lumeer');\n\nlumeer_set(thisRecord, (new Date(lumeer.changeDate(((new Date())), 'add', (1), 'months'))));\n")
+        assertThat(result.replacements.map { it.after }).first().isEqualTo("var lumeer = Polyglot.import('lumeer');")
+        assertThat(result.legacyCallsLeft).isEmpty()
+        assertThat(LegacyCodeMigration.migrate(result.js).changed).isFalse
+        Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).build().use { it.parse("js", result.js) }
+    }
+
+    @Test
+    fun importsTheLumeerBridgeAtTheStartWithoutDeclarations() {
+        assertThat(LegacyCodeMigration.migrate("x = parseMomentJsDate(s, 'DD.MM.YYYY', 'en');").js)
+            .isEqualTo("var lumeer = Polyglot.import('lumeer');\n\nx = lumeer.parseDate(s, 'DD.MM.YYYY', 'en');")
+    }
+
+    @Test
+    fun importsTheLumeerBridgeUnderAFreeName() {
+        assertThat(LegacyCodeMigration.migrate("var lumeer, lumeer2;\nlumeer = 'x';\ny = /** he.js **/ he.escape(lumeer);").js)
+            .isEqualTo("var lumeer, lumeer2;\n\n\nvar lumeer3 = Polyglot.import('lumeer');\n\nlumeer = 'x';\ny = lumeer3.escapeHtml(lumeer);")
+    }
+
+    @Test
+    fun usesTheImportWithDoubleQuotes() {
+        assertThat(LegacyCodeMigration.migrate("var lumeer = Polyglot.import(\"lumeer\");\ny = /** he.js **/ he.escape(z);").js)
+            .isEqualTo("var lumeer = Polyglot.import(\"lumeer\");\ny = lumeer.escapeHtml(z);")
+    }
+
+    @Test
+    fun doesNotImportWhenNothingIsMigrated() {
+        val code = "var d;\nx = moment(d).add(1, 'days').format('YYYY');"
+        val result = LegacyCodeMigration.migrate(code)
         assertThat(result.changed).isFalse
-        assertThat(result.skipReason).isNotNull
-        assertThat(result.legacyCallsLeft).containsExactly("formatMomentJsDate")
+        assertThat(result.js).isEqualTo(code)
+        assertThat(result.legacyCallsLeft).containsExactly("moment")
     }
 
     @Test

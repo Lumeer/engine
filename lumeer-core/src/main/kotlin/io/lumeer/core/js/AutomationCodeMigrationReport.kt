@@ -58,7 +58,6 @@ class AutomationCodeMigrationReport(val dryRun: Boolean) {
         val replacements: List<LegacyCodeMigration.Replacement>,
         /** the legacy calls the stored code has after this run */
         val legacyCallsLeft: List<String>,
-        val reason: String?,
     )
 
     /** An organization or project the migration could not process. */
