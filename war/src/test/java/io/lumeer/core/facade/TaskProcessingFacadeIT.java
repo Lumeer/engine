@@ -34,6 +34,7 @@ import io.lumeer.api.model.Role;
 import io.lumeer.api.model.RoleType;
 import io.lumeer.api.model.Rule;
 import io.lumeer.api.model.User;
+import io.lumeer.api.model.function.Function;
 import io.lumeer.api.model.rule.AutoLinkRule;
 import io.lumeer.api.model.rule.BlocklyRule;
 import io.lumeer.core.WorkspaceKeeper;
@@ -54,8 +55,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -409,4 +412,53 @@ public class TaskProcessingFacadeIT extends IntegrationTestBase {
       return instances;
    }
 
+   @Test
+   public void testLinkFunctionErrorDoesNotStopOtherLinks() throws InterruptedException {
+      final Collection c1 = createCollection("c1", "name1", Map.of("a0", "A"));
+      final Collection c2 = createCollection("c2", "name2", Map.of("a0", "B"));
+      final LinkType l = linkTypeFacade.createLinkType(new LinkType("link1", List.of(c1.getId(), c2.getId()), Collections.emptyList(), null, null, null));
+      final List<Attribute> attributes = new ArrayList<>(linkTypeFacade.createLinkTypeAttributes(l.getId(), List.of(new Attribute("role"), new Attribute("out"))));
+      final String roleId = attributes.stream().filter(a -> "role".equals(a.getName())).findFirst().orElseThrow().getId();
+      final String outId = attributes.stream().filter(a -> "out".equals(a.getName())).findFirst().orElseThrow().getId();
+
+      final Document c1d1 = documentFacade.createDocument(c1.getId(), new Document(new DataDocument("a0", "task")));
+      final Map<String, String> roles = new HashMap<>();
+      final List<LinkInstance> links = new ArrayList<>();
+      for (final String role : Arrays.asList("owner", null, "helper", "reviewer")) {
+         final Document c2d = documentFacade.createDocument(c2.getId(), new Document(new DataDocument("a0", "person " + role)));
+         final LinkInstance link = linkInstanceFacade.createLinkInstance(new LinkInstance(l.getId(), List.of(c1d1.getId(), c2d.getId())));
+         if (role != null) {
+            linkInstanceFacade.updateLinkInstanceData(link.getId(), new DataDocument(roleId, role));
+         }
+         roles.put(link.getId(), role);
+         links.add(link);
+      }
+
+      // fails on the link without a role (toUpperCase of null)
+      final String js = "var thisLink;\n\nvar lumeer = Polyglot.import('lumeer');\n\n"
+            + "lumeer.setLinkAttribute(thisLink, '" + outId + "', lumeer.getLinkAttribute(thisLink, '" + roleId + "').toUpperCase());\n";
+      linkTypeFacade.updateLinkTypeAttribute(l.getId(), outId, new Attribute(outId, "out", null, null, null, null, new Function(js, "", "", 0, false), 0, null));
+
+      int cycles = 20;
+      Map<String, Object> outs;
+      do {
+         Thread.sleep(500);
+         outs = new HashMap<>();
+         for (final LinkInstance link : links) {
+            final DataDocument data = linkInstanceFacade.getLinkInstance(l.getId(), link.getId()).getData();
+            if (data != null && data.get(outId) != null) {
+               outs.put(link.getId(), data.get(outId));
+            }
+         }
+      } while (outs.size() < links.size() && cycles-- > 0);
+
+      // every link was computed, the failing one shows the error marker
+      for (final LinkInstance link : links) {
+         final String role = roles.get(link.getId());
+         assertThat(outs.get(link.getId())).describedAs("link with role " + role).isEqualTo(role != null ? role.toUpperCase() : "ERR!");
+      }
+
+      final Attribute out = linkTypeFacade.getLinkType(l.getId()).getAttributes().stream().filter(a -> outId.equals(a.getId())).findFirst().orElseThrow();
+      assertThat(out.getFunction().getErrorReport()).contains("toUpperCase");
+   }
 }

@@ -19,12 +19,14 @@
 package io.lumeer.core.task.executor;
 
 import io.lumeer.api.model.Document;
+import io.lumeer.api.model.LinkInstance;
 import io.lumeer.core.js.LegacyScriptShim;
 import io.lumeer.core.js.JsEngineFactory;
 import io.lumeer.core.task.ContextualTask;
 import io.lumeer.core.task.TaskExecutor;
 import io.lumeer.core.task.executor.bridge.LumeerBridge;
 import io.lumeer.core.task.executor.operation.DocumentOperation;
+import io.lumeer.core.task.executor.operation.LinkOperation;
 import io.lumeer.core.task.executor.operation.OperationExecutor;
 
 import org.graalvm.polyglot.Context;
@@ -93,6 +95,11 @@ public class JsExecutor {
 
    public void setErrorInAttribute(final Document document, final String attributeId, final TaskExecutor taskExecutor) {
       final OperationExecutor operationExecutor = new OperationExecutor(taskExecutor, task, List.of(new DocumentOperation(document, attributeId, "ERR!")));
+      operationExecutor.call();
+   }
+
+   public void setErrorInAttribute(final LinkInstance linkInstance, final String attributeId, final TaskExecutor taskExecutor) {
+      final OperationExecutor operationExecutor = new OperationExecutor(taskExecutor, task, List.of(new LinkOperation(linkInstance, attributeId, "ERR!")));
       operationExecutor.call();
    }
 
