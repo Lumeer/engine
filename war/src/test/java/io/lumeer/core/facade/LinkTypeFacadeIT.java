@@ -32,14 +32,17 @@ import io.lumeer.api.model.Permissions;
 import io.lumeer.api.model.Project;
 import io.lumeer.api.model.Role;
 import io.lumeer.api.model.RoleType;
+import io.lumeer.api.model.Rule;
 import io.lumeer.api.model.User;
 import io.lumeer.api.model.common.AttributesResource;
+import io.lumeer.api.model.rule.CreatedRule;
 import io.lumeer.core.WorkspaceKeeper;
 import io.lumeer.core.auth.AuthenticatedUser;
 import io.lumeer.core.auth.PermissionCheckerUtil;
 import io.lumeer.core.auth.PermissionsChecker;
 import io.lumeer.core.exception.NoResourcePermissionException;
 import io.lumeer.engine.IntegrationTestBase;
+import io.lumeer.engine.api.data.DataDocument;
 import io.lumeer.storage.api.dao.CollectionDao;
 import io.lumeer.storage.api.dao.GroupDao;
 import io.lumeer.storage.api.dao.LinkTypeDao;
@@ -57,9 +60,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.NotFoundException;
 
 @ExtendWith(ArquillianExtension.class)
 public class LinkTypeFacadeIT extends IntegrationTestBase {
@@ -214,6 +220,45 @@ public class LinkTypeFacadeIT extends IntegrationTestBase {
       storedLinkType = linkTypeDao.getLinkType(id);
       assertThat(storedLinkType).isNotNull();
       assertThat(storedLinkType.getName()).isEqualTo(NAME2);
+   }
+
+   @Test
+   public void testRules() {
+      final String oldId = "1609919287010:0.04789023169553741";
+      String id = linkTypeFacade.createLinkType(prepareLinkType()).getId();
+      LinkType stored = linkTypeDao.getLinkType(id);
+      stored.setRules(new HashMap<>(Map.of(oldId, emptyBlocklyRule("old"))));
+      linkTypeDao.updateLinkType(id, stored, null);
+      setCollectionsGroupRoles(Set.of(new Role(RoleType.Read), new Role(RoleType.Manage), new Role(RoleType.TechConfig)));
+
+      // the server generates the ids of new rules
+      CreatedRule<LinkType> createdRule = linkTypeFacade.createRule(id, emptyBlocklyRule("created"));
+      assertThat(Rule.isValidId(createdRule.getRuleId())).isTrue();
+      assertThat(createdRule.getResource().getRules().get(createdRule.getRuleId()).getName()).isEqualTo("created");
+
+      // only existing rules can be updated, also the old ones with a dot in their id
+      assertThatThrownBy(() -> linkTypeFacade.updateRule(id, "r2", emptyBlocklyRule("new"))).isInstanceOf(NotFoundException.class);
+      linkTypeFacade.updateRule(id, oldId, emptyBlocklyRule("edited"));
+
+      // an update from a client keeps the rules, it can only delete them
+      LinkType update = prepareLinkType();
+      update.setRules(new HashMap<>(Map.of(oldId, emptyBlocklyRule("changed"), "new", emptyBlocklyRule("new"))));
+      linkTypeFacade.updateLinkTypeKeepingRules(id, update);
+      LinkType updated = linkTypeDao.getLinkType(id);
+      assertThat(updated.getRules()).containsOnlyKeys(oldId);
+      assertThat(updated.getRules().get(oldId).getName()).isEqualTo("edited");
+
+      LinkType withoutRules = prepareLinkType();
+      withoutRules.setRules(null);
+      linkTypeFacade.updateLinkTypeKeepingRules(id, withoutRules);
+      assertThat(linkTypeDao.getLinkType(id).getRules()).containsOnlyKeys(oldId);
+
+      // deleting
+      assertThat(linkTypeFacade.deleteRule(id, oldId).getRules()).isEmpty();
+   }
+
+   private static Rule emptyBlocklyRule(final String name) {
+      return new Rule(name, Rule.RuleType.BLOCKLY, Rule.RuleTiming.CREATE, new DataDocument());
    }
 
    private void setCollectionsGroupRoles(final Set<Role> roles) {

@@ -73,6 +73,14 @@ public class Rule implements HealthChecking {
       this.configuration = configuration;
    }
 
+   /**
+    * Whether a new rule can have the id: not empty, without a dot and not starting with a dollar sign, so that a field
+    * path can address the rule in the database. Old rules may have ids like 1609919287010:0.04789023169553741.
+    */
+   public static boolean isValidId(final String id) {
+      return id != null && !id.isEmpty() && !id.contains(".") && !id.startsWith("$");
+   }
+
    public Rule(Rule rule) {
       this.name = rule.name;
       this.type = rule.type;

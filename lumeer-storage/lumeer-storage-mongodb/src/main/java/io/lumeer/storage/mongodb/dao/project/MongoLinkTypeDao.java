@@ -23,7 +23,6 @@ import static io.lumeer.storage.mongodb.util.MongoFilters.idFilter;
 import io.lumeer.api.model.LinkType;
 import io.lumeer.api.model.Project;
 import io.lumeer.api.model.ResourceType;
-import io.lumeer.api.model.rule.BlocklyRule;
 import io.lumeer.engine.api.event.CreateLinkType;
 import io.lumeer.engine.api.event.RemoveLinkType;
 import io.lumeer.engine.api.event.UpdateLinkType;
@@ -35,8 +34,8 @@ import io.lumeer.storage.mongodb.MongoUtils;
 import io.lumeer.storage.mongodb.codecs.AttributeCodec;
 import io.lumeer.storage.mongodb.codecs.FunctionCodec;
 import io.lumeer.storage.mongodb.codecs.LinkTypeCodec;
-import io.lumeer.storage.mongodb.codecs.RuleCodec;
 import io.lumeer.storage.mongodb.util.MongoFilters;
+import io.lumeer.storage.mongodb.util.RuleJsUpdate;
 
 import com.mongodb.BasicDBList;
 import com.mongodb.MongoException;
@@ -128,11 +127,8 @@ public class MongoLinkTypeDao extends MongoProjectScopedDao implements LinkTypeD
 
    @Override
    public boolean updateRuleJs(final String id, final String ruleId, final String originalJs, final String js) {
-      final String path = LinkTypeCodec.RULES + "." + ruleId + "." + RuleCodec.CONFIGURATION + "." + BlocklyRule.BLOCKLY_JS;
       try {
-         final Bson filter = Filters.and(idFilter(id), Filters.eq(path, originalJs));
-         final Bson update = Updates.combine(Updates.set(path, js), Updates.inc(LinkTypeCodec.VERSION, 1L));
-         return databaseCollection().updateOne(filter, update).getModifiedCount() == 1;
+         return RuleJsUpdate.update(database.getCollection(databaseCollectionName()), LinkTypeCodec.RULES, LinkTypeCodec.VERSION, id, ruleId, originalJs, js);
       } catch (MongoException ex) {
          throw new StorageException("Cannot update rule '" + ruleId + "' of link type '" + id + "'.", ex);
       }
