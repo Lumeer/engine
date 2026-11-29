@@ -162,7 +162,8 @@ public class PermissionsChecker {
    }
 
    public boolean hasSystemPermission() {
-      return isSystemAdmin(authenticatedUser.getUserEmail());
+      // the email identifies the administrator, so it must be verified, otherwise anybody could sign up with it
+      return authenticatedUser.hasVerifiedEmail() && isSystemAdmin(authenticatedUser.getUserEmail());
    }
 
    /**

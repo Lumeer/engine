@@ -136,28 +136,59 @@ public class AuthenticatedUser implements Serializable {
    }
 
    private void checkUserInProduction(String authId, String email, String name, boolean emailVerified, boolean firstLogin) {
-      User userByAuthId = userDao.getUserByAuthId(authId);
+      final User user = resolveProductionUser(authId, email, emailVerified);
+      final boolean userEmailVerified = user.getEmail().equalsIgnoreCase(email) ? emailVerified : user.isEmailVerified();
+
+      // the user is identified by the email in the rest of the request processing, so it must be the email of the resolved user
+      authUserInfo.user.setEmail(user.getEmail());
+      authUserInfo.user.setEmailVerified(userEmailVerified);
+
+      checkUserAndUpdate(user, name, userEmailVerified, firstLogin);
+   }
+
+   /**
+    * Finds the Lumeer user of the Auth0 identity, or creates a new one. An existing user is linked to a new identity, and the email of a user is changed,
+    * only when the identity provider verified the email. Otherwise anybody could sign up with somebody else's email and take over their account.
+    *
+    * @throws UnverifiedEmailException when the identity is new and its unverified email belongs to an existing user
+    */
+   private User resolveProductionUser(String authId, String email, boolean emailVerified) {
+      final User userByAuthId = userDao.getUserByAuthId(authId);
       if (userByAuthId != null) {
-         if (!userByAuthId.getEmail().equalsIgnoreCase(email)) {
+         if (!userByAuthId.getEmail().equalsIgnoreCase(email) && canChangeEmail(userByAuthId, email, emailVerified)) {
             userByAuthId.setEmail(email.toLowerCase());
          }
-         checkUserAndUpdate(userByAuthId, name, emailVerified, firstLogin);
-      } else {
-         User userByEmail = userDao.getUserByEmail(email);
-         if (userByEmail != null) {
-            userByEmail.setEmail(userByEmail.getEmail().toLowerCase());
-            if (userByEmail.getAuthIds() != null) {
-               userByEmail.getAuthIds().add(authId);
-            } else {
-               userByEmail.setAuthIds(new HashSet<>(Collections.singletonList(authId)));
-            }
-
-            checkUserAndUpdate(userByEmail, name, emailVerified, firstLogin);
-         } else {
-            User createdUser = createNewUser(email, authId);
-            checkUserAndUpdate(createdUser, name, emailVerified, firstLogin);
-         }
+         return userByAuthId;
       }
+
+      final User userByEmail = userDao.getUserByEmail(email);
+      if (userByEmail == null) {
+         return createNewUser(email, authId);
+      }
+
+      if (!emailVerified) {
+         throw new UnverifiedEmailException(email);
+      }
+
+      userByEmail.setEmail(userByEmail.getEmail().toLowerCase());
+      if (!userByEmail.isEmailVerified()) {
+         // nobody proved to own the email before, the identities created it (e.g. by signing up with somebody else's email) must not keep the access
+         userByEmail.setAuthIds(new HashSet<>(Collections.singletonList(authId)));
+      } else if (userByEmail.getAuthIds() != null) {
+         userByEmail.getAuthIds().add(authId);
+      } else {
+         userByEmail.setAuthIds(new HashSet<>(Collections.singletonList(authId)));
+      }
+      return userByEmail;
+   }
+
+   private boolean canChangeEmail(final User user, final String email, final boolean emailVerified) {
+      if (!emailVerified) {
+         return false;
+      }
+
+      final User userByEmail = userDao.getUserByEmail(email);
+      return userByEmail == null || userByEmail.getId().equals(user.getId());
    }
 
    private void checkUserAndUpdate(User user, String name, boolean emailVerified, boolean firstLogin) {
@@ -309,6 +340,19 @@ public class AuthenticatedUser implements Serializable {
     */
    public Boolean getUserEmailVerified() {
       return authUserInfo.user != null && authUserInfo.user.isEmailVerified();
+   }
+
+   /**
+    * Checks whether the current user proved to own their email. The default user of a deployment without authentication
+    * (SKIP_SECURITY, used by tests) is considered verified, there is nobody to verify the email with.
+    *
+    * @return whether the email of the current user is verified.
+    */
+   public boolean hasVerifiedEmail() {
+      if (authUserInfo.user == null) {
+         return System.getenv("SKIP_SECURITY") != null;
+      }
+      return authUserInfo.user.isEmailVerified();
    }
 
    public String getUserSessionId() {
