@@ -61,6 +61,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public class Auth0Filter implements Filter {
 
    private static final long TOKEN_REFRESH_PERIOD = 10L * 60 * 1000; // 10 minutes
+   private static final String UNVERIFIED_EMAIL_MESSAGE = "Verify your email before signing in.";
    private static final long UNVERIFIED_TOKEN_REFRESH_PERIOD = 10L * 1000; // 10 minutes
 
    @Inject
@@ -97,6 +98,8 @@ public class Auth0Filter implements Filter {
 
    private Map<String, AuthenticatedUser.AuthUserInfo> authUserCache = new ConcurrentHashMap<>();
    private Map<String, Semaphore> semaphores = new ConcurrentHashMap<>();
+   // tokens whose identity was refused because of an unverified email, with the time of the refusal
+   private Map<String, Long> refusedTokens = new ConcurrentHashMap<>();
 
    private JWTVerifier verifier = null;
    private String domain;
@@ -107,11 +110,13 @@ public class Auth0Filter implements Filter {
 
    private AtomicLong lastCheck = new AtomicLong(System.currentTimeMillis());
 
+   private boolean skipSecurity = System.getenv("SKIP_SECURITY") != null;
+
    @Override
    public void init(final FilterConfig filterConfig) {
       this.filterConfig = filterConfig;
 
-      if (System.getenv("SKIP_SECURITY") == null) {
+      if (!skipSecurity) {
          domain = filterConfig.getServletContext().getInitParameter("com.auth0.domain");
          clientId = filterConfig.getServletContext().getInitParameter("com.auth0.clientId");
          clientSecret = filterConfig.getServletContext().getInitParameter("com.auth0.clientSecret");
@@ -199,7 +204,7 @@ public class Auth0Filter implements Filter {
          return;
       }
 
-      if (System.getenv("SKIP_SECURITY") != null) {
+      if (skipSecurity) {
          fakeUserLogin(req); // try to consume test user from request header
          filterChain.doFilter(servletRequest, servletResponse);
          return;
@@ -263,10 +268,26 @@ public class Auth0Filter implements Filter {
                   }
 
                   newAuthUserInfo.accessToken = accessToken;
-                  newAuthUserInfo.lastUpdated = System.currentTimeMillis();
-                  authUserCache.put(accessToken, newAuthUserInfo);
+                  // lastUpdated stays 0 until the check passes, so that concurrent requests of this session
+                  // wait for the check on the semaphore instead of running with the unchecked user
                   authenticatedUser.setAuthUserInfo(newAuthUserInfo);
-                  authenticatedUser.checkUser(firstLogin);
+                  try {
+                     authenticatedUser.checkUser(firstLogin);
+                  } catch (UnverifiedEmailException e) {
+                     authUserCache.remove(accessToken);
+                     refusedTokens.put(accessToken, System.currentTimeMillis());
+                     authenticatedUser.setAuthUserInfo(new AuthenticatedUser.AuthUserInfo());
+                     refuseUnverifiedUser(req, res, newAuthUserInfo.user);
+                     return;
+                  } catch (RuntimeException e) {
+                     authUserCache.remove(accessToken);
+                     authenticatedUser.setAuthUserInfo(new AuthenticatedUser.AuthUserInfo());
+                     throw e;
+                  }
+                  newAuthUserInfo.lastUpdated = System.currentTimeMillis();
+                  refusedTokens.remove(accessToken);
+                  // cache the user only after the check passed, the requests waiting for it must not run with an unchecked user
+                  authUserCache.put(accessToken, newAuthUserInfo);
                } finally {
                   s.release();
                }
@@ -277,6 +298,14 @@ public class Auth0Filter implements Filter {
                   // we might have a different session id for the same user
                   if (authenticatedUser.getAuthUserInfo().user == null) {
                      AuthenticatedUser.AuthUserInfo newAuthUserInfo = authUserCache.get(accessToken);
+                     if (newAuthUserInfo == null) { // the check in the first session failed
+                        if (refusedTokens.containsKey(accessToken)) {
+                           res.sendError(HttpServletResponse.SC_FORBIDDEN, UNVERIFIED_EMAIL_MESSAGE);
+                        } else {
+                           res.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+                        }
+                        return;
+                     }
                      authenticatedUser.setAuthUserInfo(newAuthUserInfo);
                      // we do not need to check the user again, it was already done in the first session
                   }
@@ -381,7 +410,7 @@ public class Auth0Filter implements Filter {
       }
    }
 
-   private User getUserInfo(final String accessToken) throws Auth0Exception {
+   User getUserInfo(final String accessToken) throws Auth0Exception { // package-private for tests
       final AuthAPI auth0 = new AuthAPI(domain, clientId, clientSecret);
       final Request<UserInfo> info = auth0.userInfo(accessToken);
       final Map<String, Object> values = info.execute().getValues();
@@ -398,9 +427,30 @@ public class Auth0Filter implements Filter {
       return user;
    }
 
+   /**
+    * Responds to a request whose identity was refused because its unverified email belongs to an existing user.
+    * The only thing such an identity can do is to ask for another verification email.
+    */
+   private void refuseUnverifiedUser(final HttpServletRequest req, final HttpServletResponse res, final User identity) throws IOException {
+      if (req.getPathInfo() == null || !req.getPathInfo().startsWith("/users/current/resend")) {
+         res.sendError(HttpServletResponse.SC_FORBIDDEN, UNVERIFIED_EMAIL_MESSAGE);
+         return;
+      }
+
+      try {
+         userAuth0Utils.resendVerificationEmail(identity.getAuthIds().iterator().next());
+         res.setStatus(HttpServletResponse.SC_OK);
+      } catch (Auth0Exception e) {
+         res.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, e.getLocalizedMessage());
+      }
+   }
+
    private void cleanCache() {
       if (lastCheck.get() + 60_000 < System.currentTimeMillis()) {
          lastCheck.set(System.currentTimeMillis());
+
+         // the refusal is needed only by the requests that waited for the check
+         refusedTokens.values().removeIf(refusedAt -> refusedAt + 60_000 < System.currentTimeMillis());
 
          for (final String accessToken : authUserCache.keySet()) {
             final DecodedJWT jwt;

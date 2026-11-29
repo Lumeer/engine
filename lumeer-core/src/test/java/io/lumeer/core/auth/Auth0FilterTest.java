@@ -1,0 +1,266 @@
+/*
+ * Lumeer: Modern Data Definition and Processing Platform
+ *
+ * Copyright (C) since 2017 Lumeer.io, s.r.o. and/or its affiliates.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package io.lumeer.core.auth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import io.lumeer.api.model.User;
+import io.lumeer.core.facade.SentryFacade;
+
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.algorithms.Algorithm;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Logger;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.FilterConfig;
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+
+/**
+ * Login flow of {@link Auth0Filter} when the identity's unverified email belongs to an existing user.
+ */
+public class Auth0FilterTest {
+
+   private static final String SECRET = "test-secret";
+   private static final String AUTH_ID = "auth0|new-identity";
+   private static final String EMAIL = "victim@lumeer.io";
+
+   private Auth0Filter filter;
+   private AuthenticatedUser authenticatedUser;
+   private UserAuth0Utils userAuth0Utils;
+   private FilterChain chain;
+   private final AtomicReference<AuthenticatedUser.AuthUserInfo> session = new AtomicReference<>(new AuthenticatedUser.AuthUserInfo());
+   private String token;
+
+   @BeforeEach
+   public void setUp() throws Exception {
+      authenticatedUser = mock(AuthenticatedUser.class);
+      when(authenticatedUser.getAuthUserInfo()).thenAnswer(invocation -> session.get());
+      doAnswer(invocation -> {
+         session.set(invocation.getArgument(0));
+         return null;
+      }).when(authenticatedUser).setAuthUserInfo(any());
+
+      userAuth0Utils = mock(UserAuth0Utils.class);
+      chain = mock(FilterChain.class);
+
+      final Auth0Filter target = new Auth0Filter();
+      set(target, "log", Logger.getLogger(Auth0FilterTest.class.getName()));
+      set(target, "authenticatedUser", authenticatedUser);
+      set(target, "sentryFacade", mock(SentryFacade.class));
+      final AllowedHostsFilter allowedHostsFilter = mock(AllowedHostsFilter.class);
+      when(allowedHostsFilter.doFilter(any(), any())).thenReturn(FilterResult.CONTINUE);
+      final HeadersFilter headersFilter = mock(HeadersFilter.class);
+      when(headersFilter.doFilter(any(), any())).thenReturn(FilterResult.CONTINUE);
+      final OptionsResendVerificationEmailFilter optionsFilter = mock(OptionsResendVerificationEmailFilter.class);
+      when(optionsFilter.doFilter(any(), any())).thenReturn(FilterResult.CONTINUE);
+      final ResendVerificationEmailFilter resendFilter = mock(ResendVerificationEmailFilter.class);
+      when(resendFilter.doFilter(any(), any())).thenReturn(FilterResult.CONTINUE);
+      final PublicViewFilter publicViewFilter = mock(PublicViewFilter.class);
+      when(publicViewFilter.doFilter(any(), any())).thenReturn(FilterResult.CONTINUE);
+      set(target, "allowedHostsFilter", allowedHostsFilter);
+      set(target, "headersFilter", headersFilter);
+      set(target, "optionsResendVerificationEmailFilter", optionsFilter);
+      set(target, "resendVerificationEmailFilter", resendFilter);
+      set(target, "publicViewFilter", publicViewFilter);
+      set(target, "requestSigner", mock(RequestSigner.class));
+      set(target, "userAuth0Utils", userAuth0Utils);
+      set(target, "skipSecurity", false);
+      set(target, "verifier", JWT.require(Algorithm.HMAC256(SECRET)).build());
+      final FilterConfig filterConfig = mock(FilterConfig.class);
+      when(filterConfig.getServletContext()).thenReturn(mock(ServletContext.class));
+      set(target, "filterConfig", filterConfig);
+
+      filter = spy(target);
+      final User identity = new User(EMAIL);
+      identity.setAuthIds(Set.of(AUTH_ID));
+      identity.setEmailVerified(false);
+      doReturn(identity).when(filter).getUserInfo(anyString());
+
+      token = JWT.create().withSubject(AUTH_ID).withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+   }
+
+   @Test
+   public void refusedIdentityGetsForbiddenAndIsNotCached() throws Exception {
+      doThrow(new UnverifiedEmailException(EMAIL)).when(authenticatedUser).checkUser(anyBoolean());
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+
+      filter.doFilter(request("/organizations"), res, chain);
+
+      verify(res).sendError(HttpServletResponse.SC_FORBIDDEN, "Verify your email before signing in.");
+      verify(chain, never()).doFilter(any(), any());
+      assertThat(session.get().user).isNull();
+      assertThat(authUserCache()).isEmpty();
+      assertThat(refusedTokens()).containsKey(token);
+   }
+
+   @Test
+   public void sessionDoesNotHoldFreshUncheckedIdentityDuringCheck() throws Exception {
+      final AtomicLong lastUpdatedDuringCheck = new AtomicLong(-1);
+      doAnswer(invocation -> {
+         lastUpdatedDuringCheck.set(session.get().lastUpdated);
+         return null;
+      }).when(authenticatedUser).checkUser(anyBoolean());
+
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      // lastUpdated 0 makes concurrent requests of the session wait for the check instead of using the unchecked identity
+      assertThat(lastUpdatedDuringCheck.get()).isZero();
+      assertThat(session.get().lastUpdated).isPositive();
+   }
+
+   @Test
+   public void checkedIdentityIsCachedAndServed() throws Exception {
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      verify(chain).doFilter(any(), any());
+      assertThat(authUserCache()).containsKey(token);
+      assertThat(session.get().user.getEmail()).isEqualTo(EMAIL);
+   }
+
+   @Test
+   public void failedCheckClearsSession() throws Exception {
+      doThrow(new IllegalStateException("database down")).when(authenticatedUser).checkUser(anyBoolean());
+
+      assertThatThrownBy(() -> filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain))
+            .isInstanceOf(IllegalStateException.class);
+
+      verify(chain, never()).doFilter(any(), any());
+      assertThat(session.get().user).isNull();
+      assertThat(authUserCache()).isEmpty();
+      assertThat(refusedTokens()).isEmpty();
+   }
+
+   @Test
+   public void refusedIdentityCanResendVerificationEmail() throws Exception {
+      doThrow(new UnverifiedEmailException(EMAIL)).when(authenticatedUser).checkUser(anyBoolean());
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+
+      filter.doFilter(request("/users/current/resend"), res, chain);
+
+      verify(userAuth0Utils).resendVerificationEmail(AUTH_ID);
+      verify(res).setStatus(HttpServletResponse.SC_OK);
+      verify(chain, never()).doFilter(any(), any());
+      assertThat(session.get().user).isNull();
+   }
+
+   @Test
+   public void waitingRequestOfRefusedTokenGetsForbidden() throws Exception {
+      refusedTokens().put(token, System.currentTimeMillis());
+
+      final HttpServletResponse res = waitForCheckInAnotherSession();
+
+      verify(res).sendError(HttpServletResponse.SC_FORBIDDEN, "Verify your email before signing in.");
+      verify(chain, never()).doFilter(any(), any());
+   }
+
+   @Test
+   public void waitingRequestOfFailedCheckGetsUnauthorized() throws Exception {
+      final HttpServletResponse res = waitForCheckInAnotherSession();
+
+      verify(res).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+      verify(chain, never()).doFilter(any(), any());
+   }
+
+   /**
+    * Simulates a request arriving while another session checks the same token, the check ends without caching the user.
+    */
+   private HttpServletResponse waitForCheckInAnotherSession() throws Exception {
+      final Semaphore checkInProgress = new Semaphore(0);
+      semaphores().put(token, checkInProgress);
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+      final HttpServletRequest req = request("/organizations");
+
+      final CompletableFuture<Void> waiting = CompletableFuture.runAsync(() -> {
+         try {
+            filter.doFilter(req, res, chain);
+         } catch (Exception e) {
+            throw new RuntimeException(e);
+         }
+      });
+      while (!checkInProgress.hasQueuedThreads()) {
+         Thread.sleep(10);
+      }
+      checkInProgress.release();
+      waiting.get(10, TimeUnit.SECONDS);
+      return res;
+   }
+
+   private HttpServletRequest request(final String path) {
+      final HttpServletRequest req = mock(HttpServletRequest.class);
+      when(req.getMethod()).thenReturn("GET");
+      when(req.getPathInfo()).thenReturn(path);
+      when(req.getRequestURI()).thenReturn("/lumeer-engine/rest" + path);
+      when(req.getHeader("Authorization")).thenReturn("Bearer " + token);
+      when(req.getSession(true)).thenReturn(mock(HttpSession.class));
+      return req;
+   }
+
+   @SuppressWarnings("unchecked")
+   private Map<String, AuthenticatedUser.AuthUserInfo> authUserCache() throws Exception {
+      return (Map<String, AuthenticatedUser.AuthUserInfo>) get("authUserCache");
+   }
+
+   @SuppressWarnings("unchecked")
+   private Map<String, Long> refusedTokens() throws Exception {
+      return (Map<String, Long>) get("refusedTokens");
+   }
+
+   @SuppressWarnings("unchecked")
+   private Map<String, Semaphore> semaphores() throws Exception {
+      return (Map<String, Semaphore>) get("semaphores");
+   }
+
+   private Object get(final String name) throws Exception {
+      final Field field = Auth0Filter.class.getDeclaredField(name);
+      field.setAccessible(true);
+      return field.get(filter);
+   }
+
+   private static void set(final Object target, final String name, final Object value) throws Exception {
+      final Field field = Auth0Filter.class.getDeclaredField(name);
+      field.setAccessible(true);
+      field.set(target, value);
+   }
+}
