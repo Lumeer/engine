@@ -19,14 +19,17 @@
 package io.lumeer.core.js
 
 import org.graalvm.polyglot.Engine
+import org.graalvm.polyglot.SandboxPolicy
+import java.io.OutputStream
 
 class JsEngineFactory {
 
     companion object {
         private val engine = Engine
-            .newBuilder()
-            .allowExperimentalOptions(true)
-            .option("js.foreign-object-prototype", "true")
+            .newBuilder("js")
+            .sandbox(SandboxPolicy.CONSTRAINED) // GraalVM rejects any context that would reopen host access
+            .out(OutputStream.nullOutputStream())
+            .err(OutputStream.nullOutputStream())
             .option("engine.WarnInterpreterOnly","false")
             .build()
 

@@ -19,7 +19,6 @@
 package io.lumeer.core.js
 
 import org.assertj.core.api.Assertions.assertThat
-import org.graalvm.polyglot.Context
 import org.junit.jupiter.api.Test
 
 class LegacyCodeMigrationTest {
@@ -115,7 +114,7 @@ class LegacyCodeMigrationTest {
         assertThat(result.replacements.map { it.after }).first().isEqualTo("var lumeer = Polyglot.import('lumeer');")
         assertThat(result.legacyCallsLeft).isEmpty()
         assertThat(LegacyCodeMigration.migrate(result.js).changed).isFalse
-        Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).build().use { it.parse("js", result.js) }
+        AutomationContexts.builder().build().use { it.parse("js", result.js) }
     }
 
     @Test
@@ -153,6 +152,6 @@ class LegacyCodeMigrationTest {
         val twice = LegacyCodeMigration.migrate(once.js)
         assertThat(twice.changed).isFalse
         assertThat(twice.js).isEqualTo(once.js)
-        Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).build().use { it.parse("js", once.js) }
+        AutomationContexts.builder().build().use { it.parse("js", once.js) }
     }
 }

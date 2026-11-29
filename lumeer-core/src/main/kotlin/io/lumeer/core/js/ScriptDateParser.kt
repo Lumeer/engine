@@ -18,7 +18,6 @@
  */
 package io.lumeer.core.js
 
-import org.graalvm.polyglot.Context
 import org.graalvm.polyglot.Value
 
 /** `new Date(string).getTime()` of the script engine (no libraries), for parsing dates outside of scripts. */
@@ -30,7 +29,7 @@ object ScriptDateParser {
     @JvmStatic
     fun parse(input: String): Double = synchronized(lock) {
         // the same host access as the automation contexts: GraalVM requires one configuration for all contexts of the shared engine
-        val function = parse ?: Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).build()
+        val function = parse ?: AutomationContexts.builder().build()
             .eval("js", "(function (input) { return new Date(input).getTime(); })").also { parse = it }
         function.execute(input).asDouble()
     }

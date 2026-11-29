@@ -94,13 +94,17 @@ object AutomationParityVectors {
         mapper.readValue(input, mapper.typeFactory.constructCollectionType(List::class.java, Case::class.java))
     }
 
+    /**
+     * A JS context in a time zone for the oracle (own engine, trusted test code only): the automation sandbox does not allow
+     * the js.timezone option. Host access and the foreign object prototype match the oracle that recorded the vectors.
+     */
+    fun zonedBuilder(zone: String): Context.Builder = Context.newBuilder("js").allowAllAccess(true).allowExperimentalOptions(true).option("js.timezone", zone).option("js.foreign-object-prototype", "true")
+
     fun format(time: Double): String = if (time.isNaN()) "NaN" else time.toLong().toString()
 
     /** The functions of one time zone (and "now") */
     class Environment(val zone: String?, val now: Long) : AutoCloseable {
-        val context: Context = Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).let { builder ->
-            if (zone != null) builder.allowExperimentalOptions(true).option("js.timezone", zone) else builder
-        }.build().apply {
+        val context: Context = (if (zone != null) zonedBuilder(zone) else AutomationContexts.builder()).build().apply {
             eval("js", "Date.now = function () { return $now; };")
         }
         private val zoneId: ZoneId = zone?.let { ZoneId.of(it) } ?: ZoneId.systemDefault()

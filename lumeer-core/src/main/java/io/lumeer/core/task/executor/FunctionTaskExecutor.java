@@ -75,11 +75,24 @@ public class FunctionTaskExecutor {
          return tracker;
       } catch (Exception e) {
          log.log(Level.WARNING, "Unable to execute function: ", e);
-         writeTaskError(e, jsExecutor.getCause());
-         jsExecutor.setErrorInAttribute(document, task.getAttribute().getId(), taskExecutor);
+         reportError(e, jsExecutor, taskExecutor);
       }
 
       return null;
+   }
+
+   /** Stores the error report and writes ERR! to the record or link; a failure here must not stop the other records or links of the task. */
+   private void reportError(final Exception e, final JsExecutor jsExecutor, final TaskExecutor taskExecutor) {
+      try {
+         writeTaskError(e, jsExecutor.getCause());
+         if (linkInstance != null) {
+            jsExecutor.setErrorInAttribute(linkInstance, task.getAttribute().getId(), taskExecutor);
+         } else {
+            jsExecutor.setErrorInAttribute(document, task.getAttribute().getId(), taskExecutor);
+         }
+      } catch (Exception reportException) {
+         log.log(Level.WARNING, "Unable to report function error: ", reportException);
+      }
    }
 
    private void checkErrorErasure() {

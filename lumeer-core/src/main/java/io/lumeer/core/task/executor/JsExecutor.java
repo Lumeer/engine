@@ -19,16 +19,17 @@
 package io.lumeer.core.task.executor;
 
 import io.lumeer.api.model.Document;
+import io.lumeer.api.model.LinkInstance;
 import io.lumeer.core.js.LegacyScriptShim;
-import io.lumeer.core.js.JsEngineFactory;
+import io.lumeer.core.js.AutomationContexts;
 import io.lumeer.core.task.ContextualTask;
 import io.lumeer.core.task.TaskExecutor;
 import io.lumeer.core.task.executor.bridge.LumeerBridge;
 import io.lumeer.core.task.executor.operation.DocumentOperation;
+import io.lumeer.core.task.executor.operation.LinkOperation;
 import io.lumeer.core.task.executor.operation.OperationExecutor;
 
 import org.graalvm.polyglot.Context;
-import org.graalvm.polyglot.Engine;
 
 import java.util.List;
 import java.util.Map;
@@ -41,7 +42,6 @@ public class JsExecutor {
    private LumeerBridge lumeerBridge;
    private ContextualTask task;
    private boolean dryRun = false;
-   private static final Engine engine = JsEngineFactory.getEngine();
 
    private String getJsLib() {
       return "function lumeer_isEmpty(v) {\n"
@@ -54,11 +54,7 @@ public class JsExecutor {
       lumeerBridge = new LumeerBridge(task);
       lumeerBridge.setDryRun(dryRun);
 
-      Context context = Context
-            .newBuilder("js")
-            .engine(engine)
-            .allowAllAccess(true)
-            .build();
+      Context context = AutomationContexts.automation();
       context.initialize("js");
       context.getPolyglotBindings().putMember("lumeer", lumeerBridge);
 
@@ -93,6 +89,11 @@ public class JsExecutor {
 
    public void setErrorInAttribute(final Document document, final String attributeId, final TaskExecutor taskExecutor) {
       final OperationExecutor operationExecutor = new OperationExecutor(taskExecutor, task, List.of(new DocumentOperation(document, attributeId, "ERR!")));
+      operationExecutor.call();
+   }
+
+   public void setErrorInAttribute(final LinkInstance linkInstance, final String attributeId, final TaskExecutor taskExecutor) {
+      final OperationExecutor operationExecutor = new OperationExecutor(taskExecutor, task, List.of(new LinkOperation(linkInstance, attributeId, "ERR!")));
       operationExecutor.call();
    }
 
