@@ -32,6 +32,7 @@ import io.lumeer.api.model.User;
 import io.lumeer.core.auth.AuthenticatedUser;
 import io.lumeer.core.auth.PermissionCheckerUtil;
 import io.lumeer.core.auth.RequestSigner;
+import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
 import io.lumeer.storage.api.dao.OrganizationDao;
 import io.lumeer.storage.api.dao.ProjectDao;
 import io.lumeer.storage.api.dao.UserDao;
@@ -43,7 +44,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +59,8 @@ import jakarta.ws.rs.core.Link;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriBuilder;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 @ExtendWith(ArquillianExtension.class)
 public class ProjectServiceIT extends ServiceIntegrationTestBase {
@@ -95,6 +100,9 @@ public class ProjectServiceIT extends ServiceIntegrationTestBase {
 
    @Inject
    private RequestSigner requestSigner;
+
+   @Inject
+   private DefaultConfigurationProducer configurationProducer;
 
    @BeforeEach
    public void configureProject() {
@@ -402,5 +410,26 @@ public class ProjectServiceIT extends ServiceIntegrationTestBase {
       final String expiredQuery = requestSigner.sign(path, user.getId(), Instant.now().minusSeconds(1));
       final Response expired = client.target(projectUrl + "/" + project.getId() + "/raw/download?" + expiredQuery).request().buildGet().invoke();
       assertThat(expired.getStatusInfo()).isEqualTo(Response.Status.FORBIDDEN);
+   }
+
+   /**
+    * A signature opens the project content download only. Whoever knows the signing secret can compute a valid
+    * signature for any path and any user, the request must not run as that user anywhere else.
+    */
+   @Test
+   public void testSignatureDoesNotAuthenticateOtherRequests() throws Exception {
+      final User other = userDao.createUser(new User("other.user@lumeer.io"));
+      final String path = "/users/current";
+      final long expires = Instant.now().plusSeconds(60).getEpochSecond();
+
+      final Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(configurationProducer.get(DefaultConfigurationProducer.SIGNING_SECRET).getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+      final String signature = Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal((path + "\n" + other.getId() + "\n" + expires).getBytes(StandardCharsets.UTF_8)));
+      final String query = RequestSigner.USER_PARAM + "=" + other.getId() + "&" + RequestSigner.EXPIRES_PARAM + "=" + expires + "&" + RequestSigner.SIGNATURE_PARAM + "=" + signature;
+
+      final Response response = client.target(basePath() + "users/current?" + query).request(MediaType.APPLICATION_JSON).buildGet().invoke();
+
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+      assertThat(response.readEntity(String.class)).contains(USER).doesNotContain(other.getEmail());
    }
 }

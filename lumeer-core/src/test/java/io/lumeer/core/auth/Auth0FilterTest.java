@@ -34,6 +34,8 @@ import static org.mockito.Mockito.when;
 
 import io.lumeer.api.model.User;
 import io.lumeer.core.facade.SentryFacade;
+import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
+import io.lumeer.storage.api.dao.UserDao;
 
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
@@ -41,7 +43,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -56,6 +60,8 @@ import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Login flow of {@link Auth0Filter} when the identity's unverified email belongs to an existing user.
@@ -204,6 +210,45 @@ public class Auth0FilterTest {
    }
 
    /**
+    * A signature authorizes the project content download only. Anywhere else the request needs a regular login,
+    * even when the signature itself is valid for that path.
+    */
+   @Test
+   public void signatureOnOtherPathDoesNotAuthenticate() throws Exception {
+      final String userId = "5f0000000000000000000001";
+      final String path = "/users/current";
+      final long expires = Instant.now().plusSeconds(60).getEpochSecond();
+
+      final DefaultConfigurationProducer configurationProducer = mock(DefaultConfigurationProducer.class);
+      when(configurationProducer.get(DefaultConfigurationProducer.SIGNING_SECRET)).thenReturn(SECRET);
+      final UserDao userDao = mock(UserDao.class);
+      when(userDao.getUserById(userId)).thenReturn(new User(EMAIL));
+      final RequestSigner requestSigner = new RequestSigner();
+      setField(requestSigner, "configurationProducer", configurationProducer);
+      setField(requestSigner, "userDao", userDao);
+      setField(filter, "requestSigner", requestSigner);
+
+      final Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+      final String signature = Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal((path + "\n" + userId + "\n" + expires).getBytes(StandardCharsets.UTF_8)));
+
+      final HttpServletRequest req = mock(HttpServletRequest.class);
+      when(req.getMethod()).thenReturn("GET");
+      when(req.getPathInfo()).thenReturn(path);
+      when(req.getRequestURI()).thenReturn("/lumeer-engine/rest" + path);
+      when(req.getParameter(RequestSigner.USER_PARAM)).thenReturn(userId);
+      when(req.getParameter(RequestSigner.EXPIRES_PARAM)).thenReturn(String.valueOf(expires));
+      when(req.getParameter(RequestSigner.SIGNATURE_PARAM)).thenReturn(signature);
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+
+      filter.doFilter(req, res, chain);
+
+      verify(res).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+      verify(chain, never()).doFilter(any(), any());
+      assertThat(session.get().user).isNull();
+   }
+
+   /**
     * Simulates a request arriving while another session checks the same token, the check ends without caching the user.
     */
    private HttpServletResponse waitForCheckInAnotherSession() throws Exception {
@@ -262,5 +307,22 @@ public class Auth0FilterTest {
       final Field field = Auth0Filter.class.getDeclaredField(name);
       field.setAccessible(true);
       field.set(target, value);
+   }
+
+   private static void setField(final Object target, final String name, final Object value) throws Exception {
+      Class<?> type = target.getClass();
+      while (true) {
+         try {
+            final Field field = type.getDeclaredField(name);
+            field.setAccessible(true);
+            field.set(target, value);
+            return;
+         } catch (NoSuchFieldException e) {
+            type = type.getSuperclass();
+            if (type == null) {
+               throw e;
+            }
+         }
+      }
    }
 }
