@@ -43,6 +43,12 @@ public interface CollectionDao extends ProjectScopedDao {
    boolean updateRuleJs(String id, String ruleId, String originalJs, String js);
 
    /**
+    * Moves a rule to the key [newRuleId] and sets its code, only when the code still is [originalJs] (an automation code migration).
+    * Action buttons that run the rule follow it. Returns whether the rule was moved.
+    */
+   boolean renameRuleWithJs(String id, String ruleId, String newRuleId, String originalJs, String js);
+
+   /**
     * Sets the code of an attribute function, only when it still is [originalJs] (an automation code migration); returns whether it was set.
     */
    boolean updateFunctionJs(String id, String attributeId, String originalJs, String js);

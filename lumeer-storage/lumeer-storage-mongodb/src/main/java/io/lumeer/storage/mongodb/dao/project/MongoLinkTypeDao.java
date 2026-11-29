@@ -37,6 +37,7 @@ import io.lumeer.storage.mongodb.codecs.FunctionCodec;
 import io.lumeer.storage.mongodb.codecs.LinkTypeCodec;
 import io.lumeer.storage.mongodb.codecs.RuleCodec;
 import io.lumeer.storage.mongodb.util.MongoFilters;
+import io.lumeer.storage.mongodb.util.MongoRuleRename;
 
 import com.mongodb.BasicDBList;
 import com.mongodb.MongoException;
@@ -135,6 +136,15 @@ public class MongoLinkTypeDao extends MongoProjectScopedDao implements LinkTypeD
          return databaseCollection().updateOne(filter, update).getModifiedCount() == 1;
       } catch (MongoException ex) {
          throw new StorageException("Cannot update rule '" + ruleId + "' of link type '" + id + "'.", ex);
+      }
+   }
+
+   @Override
+   public boolean renameRuleWithJs(final String id, final String ruleId, final String newRuleId, final String originalJs, final String js) {
+      try {
+         return MongoRuleRename.renameRuleWithJs(database.getCollection(databaseCollectionName()), idFilter(id), ruleId, newRuleId, originalJs, js);
+      } catch (MongoException ex) {
+         throw new StorageException("Cannot rename rule '" + ruleId + "' of link type '" + id + "'.", ex);
       }
    }
 

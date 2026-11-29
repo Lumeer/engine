@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.lumeer.api.model.Attribute;
 import io.lumeer.api.model.Collection;
+import io.lumeer.api.model.Constraint;
+import io.lumeer.api.model.ConstraintType;
 import io.lumeer.api.model.Document;
 import io.lumeer.api.model.LinkType;
 import io.lumeer.api.model.Organization;
@@ -85,6 +87,10 @@ public class AutomationCodeMigrationFacadeIT extends IntegrationTestBase {
 
    private static final String LEGACY_LINK_FUNCTION = "var thisLink;\n\n\nvar lumeer = Polyglot.import('lumeer');\n\nlumeer.setLinkAttribute(thisLink, 'a3', /** he.js **/ he.unescape(lumeer.getLinkAttribute(thisLink, 'a2')));";
    private static final String MIGRATED_LINK_FUNCTION = "var thisLink;\n\n\nvar lumeer = Polyglot.import('lumeer');\n\nlumeer.setLinkAttribute(thisLink, 'a3', lumeer.unescapeHtml(lumeer.getLinkAttribute(thisLink, 'a2')));";
+
+   /** the id of a rule created by an old version of the application; the migrated rule moves to the safe id */
+   private static final String OLD_RULE_ID = "1609919287010:0.04789023169553741";
+   private static final String SAFE_RULE_ID = "1609919287010_0_04789023169553741";
 
    private static final String XML = "<xml xmlns=\"http://www.w3.org/1999/xhtml\"><block type=\"test\"/></xml>";
 
@@ -315,6 +321,106 @@ public class AutomationCodeMigrationFacadeIT extends IntegrationTestBase {
       final AutomationCodeMigrationReport again = migrationFacade.migrateProject(organization1.getId(), project1.getId());
       assertThat(items(again, project1)).containsExactly("rule Unknown of collection: NOT_MIGRATED");
       assertThat(storedCollection(project1, collection1.getId()).getVersion()).isEqualTo(stored.getVersion());
+   }
+
+   private static Attribute actionButton(final String id, final String ruleId) {
+      return new Attribute(id, id, null, new Constraint(ConstraintType.Action, new DataDocument("title", "Run").append("rule", ruleId)), null, null, null, 0, null);
+   }
+
+   private static Object actionRule(final java.util.Collection<Attribute> attributes, final String attributeId) {
+      final Attribute attribute = attributes.stream().filter(a -> a.getId().equals(attributeId)).findFirst().orElseThrow();
+      return ((Map<?, ?>) attribute.getConstraint().getConfig()).get("rule");
+   }
+
+   private static AutomationCodeMigrationReport.Item oldRuleItem(final AutomationCodeMigrationReport report, final boolean ofLinkType) {
+      return report.getItems().stream()
+                   .filter(item -> OLD_RULE_ID.equals(item.getRuleId()) && (item.getLocation().getLinkTypeId() != null) == ofLinkType)
+                   .findFirst().orElseThrow();
+   }
+
+   /** Adds a legacy rule with an old id and action buttons to the collection and the link type of the first project. */
+   private void addRulesWithOldIds() {
+      final Collection collection = storedCollection(project1, collection1.getId());
+      collection.getRules().put(OLD_RULE_ID, blocklyRule("Old id", Rule.RuleTiming.UPDATE, LEGACY_RULE));
+      collection.updateAttribute("a4", actionButton("a4", OLD_RULE_ID));
+      collection.updateAttribute("a5", actionButton("a5", "new"));
+      collectionDao.updateCollection(collection.getId(), collection, null);
+
+      final LinkType linkType = storedLinkType(project1, linkType1.getId());
+      linkType.getRules().put(OLD_RULE_ID, blocklyRule("Old link id", Rule.RuleTiming.UPDATE, LEGACY_LINK_RULE));
+      // the safe id is taken in the link type
+      linkType.getRules().put(SAFE_RULE_ID, blocklyRule("Taken", Rule.RuleTiming.UPDATE, NEW_RULE));
+      final List<Attribute> attributes = new ArrayList<>(linkType.getAttributes());
+      attributes.add(actionButton("a4", OLD_RULE_ID));
+      linkType.setAttributes(attributes);
+      linkTypeDao.updateLinkType(linkType.getId(), linkType, null);
+   }
+
+   @Test
+   public void dryRunReportsNewRuleIds() {
+      addRulesWithOldIds();
+
+      final AutomationCodeMigrationReport report = migrationFacade.dryRun(organization1.getId(), project1.getId());
+
+      assertThat(report.getErrors()).isEmpty();
+      assertThat(oldRuleItem(report, false).getStatus()).isEqualTo(Status.WOULD_MIGRATE);
+      assertThat(oldRuleItem(report, false).getNewRuleId()).isEqualTo(SAFE_RULE_ID);
+      assertThat(oldRuleItem(report, true).getNewRuleId()).isEqualTo(SAFE_RULE_ID + "_1");
+      assertThat(report.getItems()).filteredOn(item -> !OLD_RULE_ID.equals(item.getRuleId())).allMatch(item -> item.getNewRuleId() == null);
+
+      final Collection stored = storedCollection(project1, collection1.getId());
+      assertThat(stored.getRules()).containsKey(OLD_RULE_ID).doesNotContainKey(SAFE_RULE_ID);
+      assertThat(ruleJs(stored, OLD_RULE_ID)).isEqualTo(LEGACY_RULE);
+      assertThat(actionRule(stored.getAttributes(), "a4")).isEqualTo(OLD_RULE_ID);
+   }
+
+   @Test
+   public void movesMigratedRulesWithOldIds() {
+      addRulesWithOldIds();
+
+      final AutomationCodeMigrationReport report = migrationFacade.migrateProject(organization1.getId(), project1.getId());
+
+      assertThat(report.getErrors()).isEmpty();
+      assertThat(report.getItems()).filteredOn(item -> item.getRuleId() != null && !"unknown".equals(item.getRuleId())).allMatch(item -> item.getStatus() == Status.MIGRATED);
+      assertThat(oldRuleItem(report, false).getNewRuleId()).isEqualTo(SAFE_RULE_ID);
+      assertThat(oldRuleItem(report, true).getNewRuleId()).isEqualTo(SAFE_RULE_ID + "_1");
+
+      final Collection stored = storedCollection(project1, collection1.getId());
+      assertThat(stored.getRules().keySet()).containsExactlyInAnyOrder("legacy", "unknown", "new", SAFE_RULE_ID);
+      assertThat(ruleJs(stored, SAFE_RULE_ID)).isEqualTo(MIGRATED_RULE);
+      assertThat(new BlocklyRule(stored.getRules().get(SAFE_RULE_ID)).getXml()).isEqualTo(XML);
+      assertThat(stored.getRules().get(SAFE_RULE_ID).getName()).isEqualTo("Old id");
+      assertThat(stored.getRules().get(SAFE_RULE_ID).getTiming()).isEqualTo(Rule.RuleTiming.UPDATE);
+      assertThat(ruleJs(stored, "legacy")).isEqualTo(MIGRATED_RULE);
+      assertThat(ruleJs(stored, "unknown")).isEqualTo(UNKNOWN_RULE);
+      assertThat(ruleJs(stored, "new")).isEqualTo(NEW_RULE);
+      // the action button follows its rule, other buttons and attributes stay
+      assertThat(actionRule(stored.getAttributes(), "a4")).isEqualTo(SAFE_RULE_ID);
+      assertThat(actionRule(stored.getAttributes(), "a5")).isEqualTo("new");
+      assertThat(functionJs(new ArrayList<>(stored.getAttributes()), "a3")).isEqualTo(MIGRATED_FUNCTION);
+
+      final LinkType storedLinkType = storedLinkType(project1, linkType1.getId());
+      assertThat(storedLinkType.getRules().keySet()).containsExactlyInAnyOrder("legacy", SAFE_RULE_ID, SAFE_RULE_ID + "_1");
+      assertThat(new BlocklyRule(storedLinkType.getRules().get(SAFE_RULE_ID + "_1")).getJs()).isEqualTo(MIGRATED_LINK_RULE);
+      assertThat(storedLinkType.getRules().get(SAFE_RULE_ID + "_1").getName()).isEqualTo("Old link id");
+      assertThat(new BlocklyRule(storedLinkType.getRules().get(SAFE_RULE_ID)).getJs()).isEqualTo(NEW_RULE);
+      assertThat(actionRule(storedLinkType.getAttributes(), "a4")).isEqualTo(SAFE_RULE_ID + "_1");
+
+      // a second run finds nothing more to migrate
+      final AutomationCodeMigrationReport again = migrationFacade.migrateProject(organization1.getId(), project1.getId());
+      assertThat(items(again, project1)).containsExactly("rule Unknown of collection: NOT_MIGRATED");
+   }
+
+   @Test
+   public void keepsRulesWithOldIdsAndNoLegacyCode() {
+      final Collection collection = storedCollection(project1, collection1.getId());
+      collection.getRules().put(OLD_RULE_ID, blocklyRule("Old id", Rule.RuleTiming.UPDATE, NEW_RULE));
+      collectionDao.updateCollection(collection.getId(), collection, null);
+
+      final AutomationCodeMigrationReport report = migrationFacade.migrateProject(organization1.getId(), project1.getId());
+
+      assertThat(report.getItems()).noneMatch(item -> OLD_RULE_ID.equals(item.getRuleId()));
+      assertThat(ruleJs(storedCollection(project1, collection1.getId()), OLD_RULE_ID)).isEqualTo(NEW_RULE);
    }
 
    @Test

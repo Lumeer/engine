@@ -58,6 +58,8 @@ class AutomationCodeMigrationReport(val dryRun: Boolean) {
         val replacements: List<LegacyCodeMigration.Replacement>,
         /** the legacy calls the stored code has after this run */
         val legacyCallsLeft: List<String>,
+        /** the id the rule was (or in a dry run would be) moved to, when [ruleId] has characters a database key must not have */
+        val newRuleId: String? = null,
     )
 
     /** An organization or project the migration could not process. */

@@ -35,6 +35,7 @@ import io.lumeer.core.js.AutomationCodeMigrationReport.Location;
 import io.lumeer.core.js.AutomationCodeMigrationReport.Status;
 import io.lumeer.core.js.AutomationContexts;
 import io.lumeer.core.js.LegacyCodeMigration;
+import io.lumeer.core.js.MigratedRuleIds;
 import io.lumeer.engine.api.data.DataStorage;
 import io.lumeer.storage.api.dao.OrganizationDao;
 import io.lumeer.storage.api.dao.context.DaoContextSnapshot;
@@ -42,8 +43,10 @@ import io.lumeer.storage.api.exception.ResourceNotFoundException;
 
 import org.graalvm.polyglot.Context;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jakarta.enterprise.context.RequestScoped;
@@ -52,7 +55,7 @@ import jakarta.inject.Inject;
 /**
  * Migrates the automation code stored in rules and attribute functions from the legacy calls (moment, numbro, he, run
  * through LegacyScriptShim) to the lumeer bridge calls the blocks generate now, see {@link LegacyCodeMigration}.
- * The Blockly XML stays as it is. A dry run reports what would change in all organizations and projects; the migration
+ * The Blockly XML stays as it is. A migrated rule with an old id (with a dot, colon or dollar sign) moves to a new id. A dry run reports what would change in all organizations and projects; the migration
  * itself runs for one project.
  */
 @RequestScoped
@@ -152,15 +155,22 @@ public class AutomationCodeMigrationFacade extends WorkspaceContext {
          boolean write(String id, String originalJs, String js);
       }
 
+      /** Writes the migrated code of a rule and moves the rule to a new id, only when the code still is the original code. */
+      private interface RuleRenamer {
+         boolean rename(String ruleId, String newRuleId, String originalJs, String js);
+      }
+
       void run() {
          for (final Collection collection : dao.getCollectionDao().getAllCollections()) {
             final Location location = location(collection.getId(), collection.getName(), null, null);
-            migrateRules(location, collection.getRules(), (ruleId, originalJs, js) -> dao.getCollectionDao().updateRuleJs(collection.getId(), ruleId, originalJs, js));
+            migrateRules(location, collection.getRules(), (ruleId, originalJs, js) -> dao.getCollectionDao().updateRuleJs(collection.getId(), ruleId, originalJs, js),
+                  (ruleId, newRuleId, originalJs, js) -> dao.getCollectionDao().renameRuleWithJs(collection.getId(), ruleId, newRuleId, originalJs, js));
             migrateFunctions(location, collection.getAttributes(), (attributeId, originalJs, js) -> dao.getCollectionDao().updateFunctionJs(collection.getId(), attributeId, originalJs, js));
          }
          for (final LinkType linkType : dao.getLinkTypeDao().getAllLinkTypes()) {
             final Location location = location(null, null, linkType.getId(), linkType.getName());
-            migrateRules(location, linkType.getRules(), (ruleId, originalJs, js) -> dao.getLinkTypeDao().updateRuleJs(linkType.getId(), ruleId, originalJs, js));
+            migrateRules(location, linkType.getRules(), (ruleId, originalJs, js) -> dao.getLinkTypeDao().updateRuleJs(linkType.getId(), ruleId, originalJs, js),
+                  (ruleId, newRuleId, originalJs, js) -> dao.getLinkTypeDao().renameRuleWithJs(linkType.getId(), ruleId, newRuleId, originalJs, js));
             migrateFunctions(location, linkType.getAttributes(), (attributeId, originalJs, js) -> dao.getLinkTypeDao().updateFunctionJs(linkType.getId(), attributeId, originalJs, js));
          }
       }
@@ -169,17 +179,24 @@ public class AutomationCodeMigrationFacade extends WorkspaceContext {
          return new Location(organization.getId(), organization.getCode(), project.getId(), project.getCode(), collectionId, collection, linkTypeId, linkType);
       }
 
-      private void migrateRules(final Location location, final Map<String, Rule> rules, final CodeWriter writer) {
+      private void migrateRules(final Location location, final Map<String, Rule> rules, final CodeWriter writer, final RuleRenamer renamer) {
          if (rules == null) {
             return;
          }
+         final Set<String> takenIds = new HashSet<>(rules.keySet());
          rules.forEach((ruleId, rule) -> {
             final Object js = rule.getConfiguration() != null ? rule.getConfiguration().get(BlocklyRule.BLOCKLY_JS) : null;
             if (js instanceof String code) {
                final LegacyCodeMigration.Result result = LegacyCodeMigration.INSTANCE.migrate(code);
-               final Status status = migrate(ruleId, code, result, writer);
+               // a rule under an old id cannot be updated in place, its migrated code is written under a new id
+               final String newRuleId = result.getChanged() && MigratedRuleIds.INSTANCE.isUnsafe(ruleId) ? MigratedRuleIds.INSTANCE.safeId(ruleId, takenIds) : null;
+               final Status status = migrate(ruleId, code, result, newRuleId == null ? writer : (id, originalJs, migratedJs) -> renamer.rename(id, newRuleId, originalJs, migratedJs));
                if (status != null) {
-                  report.getItems().add(new Item(location, ruleId, rule.getName(), null, null, status, result.getReplacements(), legacyCallsLeft(code, status, result)));
+                  final boolean moved = newRuleId != null && (status == Status.MIGRATED || status == Status.WOULD_MIGRATE);
+                  if (moved) {
+                     takenIds.add(newRuleId);
+                  }
+                  report.getItems().add(new Item(location, ruleId, rule.getName(), null, null, status, result.getReplacements(), legacyCallsLeft(code, status, result), moved ? newRuleId : null));
                }
             }
          });
@@ -195,7 +212,7 @@ public class AutomationCodeMigrationFacade extends WorkspaceContext {
                final LegacyCodeMigration.Result result = LegacyCodeMigration.INSTANCE.migrate(js);
                final Status status = migrate(attribute.getId(), js, result, writer);
                if (status != null) {
-                  report.getItems().add(new Item(location, null, null, attribute.getId(), attribute.getName(), status, result.getReplacements(), legacyCallsLeft(js, status, result)));
+                  report.getItems().add(new Item(location, null, null, attribute.getId(), attribute.getName(), status, result.getReplacements(), legacyCallsLeft(js, status, result), null));
                }
             }
          }
