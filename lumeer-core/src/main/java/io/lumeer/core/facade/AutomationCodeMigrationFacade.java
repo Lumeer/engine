@@ -179,7 +179,7 @@ public class AutomationCodeMigrationFacade extends WorkspaceContext {
                final LegacyCodeMigration.Result result = LegacyCodeMigration.INSTANCE.migrate(code);
                final Status status = migrate(ruleId, code, result, writer);
                if (status != null) {
-                  report.getItems().add(new Item(location, ruleId, rule.getName(), null, null, status, result.getReplacements(), legacyCallsLeft(code, status, result), result.getSkipReason()));
+                  report.getItems().add(new Item(location, ruleId, rule.getName(), null, null, status, result.getReplacements(), legacyCallsLeft(code, status, result)));
                }
             }
          });
@@ -195,7 +195,7 @@ public class AutomationCodeMigrationFacade extends WorkspaceContext {
                final LegacyCodeMigration.Result result = LegacyCodeMigration.INSTANCE.migrate(js);
                final Status status = migrate(attribute.getId(), js, result, writer);
                if (status != null) {
-                  report.getItems().add(new Item(location, null, null, attribute.getId(), attribute.getName(), status, result.getReplacements(), legacyCallsLeft(js, status, result), result.getSkipReason()));
+                  report.getItems().add(new Item(location, null, null, attribute.getId(), attribute.getName(), status, result.getReplacements(), legacyCallsLeft(js, status, result)));
                }
             }
          }

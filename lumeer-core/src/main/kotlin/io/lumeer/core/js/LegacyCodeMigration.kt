@@ -23,6 +23,8 @@ package io.lumeer.core.js
  * to the code the blocks generate now (calling the lumeer bridge). Only the exact shapes the old blocks generated are
  * rewritten, each to code that gives the same result (the old sticky subtract, which added, stays an add); anything
  * else stays as it is and keeps running through the shim. Strings, comments and regular expressions are skipped.
+ * Code that does not import the lumeer bridge (the old blocks imported it only when they called it) gets the import
+ * after its variable declarations, where the blocks put it.
  */
 object LegacyCodeMigration {
 
@@ -34,13 +36,14 @@ object LegacyCodeMigration {
         val replacements: List<Replacement>,
         /** legacy calls that stayed (not a shape the old blocks generated) */
         val legacyCallsLeft: List<String>,
-        /** why the code was not migrated at all, null otherwise */
-        val skipReason: String? = null,
     ) {
         val changed: Boolean get() = replacements.isNotEmpty()
     }
 
-    private val LUMEER_VARIABLE = Regex("""var\s+([A-Za-z_$][\w$]*)\s*=\s*Polyglot\.import\(\s*'lumeer'\s*\)\s*;""")
+    private val LUMEER_VARIABLE = Regex("""var\s+([A-Za-z_$][\w$]*)\s*=\s*Polyglot\.import\(\s*(['"])lumeer\2\s*\)\s*;""")
+
+    /** the declarations the blocks generate before the code: var a, b; var c; */
+    private val DECLARATIONS = Regex("""^(?:\s*var\s+[A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*\s*;)*""")
 
     private val CHANGE_UNITS = setOf("seconds", "minutes", "hours", "days", "weeks", "months", "quarters", "years")
     private val STICKY_UNITS = setOf("months", "quarters", "years")
@@ -67,11 +70,29 @@ object LegacyCodeMigration {
         if (js.isNullOrEmpty()) return Result(js.orEmpty(), emptyList(), emptyList())
         val legacy = legacyCalls(js)
         if (legacy.isEmpty()) return Result(js, emptyList(), emptyList())
-        val variable = LUMEER_VARIABLE.find(js)?.groupValues?.get(1)
-            ?: return Result(js, emptyList(), legacy, "the code does not import the lumeer bridge")
+        val imported = LUMEER_VARIABLE.find(js)?.groupValues?.get(1)
+        val variable = imported ?: distinctName(js, "lumeer")
         val replacements = mutableListOf<Replacement>()
-        val migrated = Rewriter(variable, replacements).rewrite(js)
-        return Result(migrated, replacements, if (replacements.isEmpty()) legacy else legacyCalls(migrated))
+        var migrated = Rewriter(variable, replacements).rewrite(js)
+        if (replacements.isEmpty()) return Result(js, emptyList(), legacy)
+        if (imported == null) {
+            val import = "var $variable = Polyglot.import('lumeer');"
+            migrated = addImport(migrated, import)
+            replacements.add(0, Replacement("", import))
+        }
+        return Result(migrated, replacements, legacyCalls(migrated))
+    }
+
+    /** [name], or with the lowest number from 2 the blocks would add, that the code does not use anywhere (strings and comments too) */
+    private fun distinctName(js: String, name: String): String =
+        generateSequence(1) { it + 1 }.map { if (it == 1) name else name + it }
+            .first { !Regex("(^|[^\\w$])" + Regex.escape(it) + "([^\\w$]|$)").containsMatchIn(js) }
+
+    /** the code with [import] after its leading variable declarations, laid out as the blocks lay it out */
+    private fun addImport(js: String, import: String): String {
+        val declarations = DECLARATIONS.find(js)!!.value
+        val code = js.substring(declarations.length).trimStart()
+        return if (declarations.isBlank()) "$import\n\n$code" else "$declarations\n\n\n$import\n\n$code"
     }
 
     /** The legacy calls in the code (outside strings and comments): moment, formatMomentJsDate, he.escape, ... */
