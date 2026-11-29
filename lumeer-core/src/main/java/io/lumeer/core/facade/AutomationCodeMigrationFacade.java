@@ -33,7 +33,7 @@ import io.lumeer.core.js.AutomationCodeMigrationReport.Failure;
 import io.lumeer.core.js.AutomationCodeMigrationReport.Item;
 import io.lumeer.core.js.AutomationCodeMigrationReport.Location;
 import io.lumeer.core.js.AutomationCodeMigrationReport.Status;
-import io.lumeer.core.js.JsEngineFactory;
+import io.lumeer.core.js.AutomationContexts;
 import io.lumeer.core.js.LegacyCodeMigration;
 import io.lumeer.engine.api.data.DataStorage;
 import io.lumeer.storage.api.dao.OrganizationDao;
@@ -129,7 +129,7 @@ public class AutomationCodeMigrationFacade extends WorkspaceContext {
    }
 
    private static Context parsingContext() {
-      return Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).build();
+      return AutomationContexts.builder().build();
    }
 
    private static class ProjectMigration {

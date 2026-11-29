@@ -64,7 +64,7 @@ class AutomationParityTest {
         val failures = mutableListOf<String>()
         val now = System.currentTimeMillis()
         AutomationParityVectors.Environment(null, now).use { env ->
-            Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).build().use { context ->
+            AutomationContexts.builder().build().use { context ->
                 context.getBindings("js").putMember("lumeer", bridge())
                 for (case in sample) {
                     val args = case.args.map { it.create(context) }
@@ -92,7 +92,7 @@ class AutomationParityTest {
     }
 
     /** A context like JsExecutor builds: the bridge in the polyglot bindings and the shim for code generated before. */
-    private fun shimContext(): Context = Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).build().apply {
+    private fun shimContext(): Context = AutomationContexts.builder().build().apply {
         polyglotBindings.putMember("lumeer", bridge())
         eval("js", LegacyScriptShim.SCRIPT)
     }
@@ -179,7 +179,7 @@ class AutomationParityTest {
         }
         var tested = 0
         shimContext().use { legacyContext ->
-            Context.newBuilder("js").engine(JsEngineFactory.getEngine()).allowAllAccess(true).build().use { context ->
+            AutomationContexts.builder().build().use { context ->
                 context.polyglotBindings.putMember("lumeer", bridge())
                 for (case in sample) {
                     val legacy = wrap(legacyCode(case) ?: continue)

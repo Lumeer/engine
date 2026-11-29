@@ -89,6 +89,7 @@ import io.lumeer.storage.api.query.SearchQueryStem;
 
 import com.floreysoft.jmte.Engine;
 import org.apache.commons.lang3.StringUtils;
+import org.graalvm.polyglot.HostAccess;
 import org.graalvm.polyglot.Value;
 
 import java.io.ByteArrayInputStream;
@@ -132,6 +133,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String getSequenceNumber(final String sequenceName, final int digits) {
       final String format = "%" + (digits <= 1 ? "" : "0" + digits) + "d";
 
@@ -147,6 +149,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public int getCurrentSequenceNumber(final String sequenceName) {
       final Sequence seq = task.getDaoContextSnapshot().getSequenceDao().getSequence(sequenceName);
 
@@ -158,6 +161,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public int changeSequenceNumberBy(final String sequenceName, final int diff) {
       if (!dryRun) {
          final int sequenceValue = task.getDaoContextSnapshot().getSequenceDao().changeSequenceBy(sequenceName, diff);
@@ -172,6 +176,7 @@ public class LumeerBridge {
 
    /** Block "date change", replaces moment in the generated code: new Date(lumeer.changeDate(date, 'add', count, 'months')) */
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public double changeDate(final Value date, final String operation, final Value count, final String unit) {
       try {
          return AutomationFunctions.changeDate(date, operation, count, unit);
@@ -183,6 +188,7 @@ public class LumeerBridge {
 
    /** Block "format date": lumeer.formatDate(time, format, locale) */
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String formatDate(final Value time, final Value format, final Value locale) {
       try {
          return AutomationFunctions.formatDate(time, format, locale);
@@ -194,6 +200,7 @@ public class LumeerBridge {
 
    /** Block "parse date": lumeer.parseDate(date, format, locale) */
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public double parseDate(final Value date, final Value format, final Value locale) {
       try {
          return AutomationFunctions.parseDate(date, format, locale);
@@ -205,6 +212,7 @@ public class LumeerBridge {
 
    /** Block "format currency": lumeer.formatCurrency('cs-CZ', 2, value) */
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String formatCurrency(final String locale, final double decimals, final Value value) {
       try {
          return AutomationFunctions.formatCurrency(locale, decimals, value);
@@ -216,6 +224,7 @@ public class LumeerBridge {
 
    /** moment calls of code generated before, see LegacyScriptShim */
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public double dateChain(final Value date, final Value operations) {
       try {
          return AutomationFunctions.dateChain(date, operations);
@@ -227,6 +236,7 @@ public class LumeerBridge {
 
    /** Block "escape HTML": lumeer.escapeHtml(value) */
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String escapeHtml(final Value value) {
       try {
          return AutomationFunctions.escapeHtml(value);
@@ -238,6 +248,7 @@ public class LumeerBridge {
 
    /** Block "unescape HTML": lumeer.unescapeHtml(value) */
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String unescapeHtml(final Value value) {
       try {
          return AutomationFunctions.unescapeHtml(value);
@@ -249,6 +260,7 @@ public class LumeerBridge {
 
    /** Block "shift date": new Date(lumeer.shiftDate(date, 'startOf', 'month')) */
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public double shiftDate(final Value date, final String operation, final String unit) {
       try {
          return AutomationFunctions.shiftDate(date, operation, unit);
@@ -258,12 +270,14 @@ public class LumeerBridge {
       }
    }
 
+   @HostAccess.Export
    public String getCurrentUser() {
       final String email = task.getInitiator().getEmail();
       return email == null ? "" : email;
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String[] getUserTeams() {
       return task.getDaoContextSnapshot().getGroupDao().getAllGroups().stream().filter(group ->
             group.getUsers().stream().anyMatch(user -> user.equals(task.getInitiator().getId()))
@@ -271,6 +285,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String[] getUserTeams(final String userEmail) {
       final User user = task.getDaoContextSnapshot().getUserDao().getUserByEmail(userEmail);
 
@@ -280,6 +295,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String[] getUserTeamIds(final String userEmail) {
       final User user = task.getDaoContextSnapshot().getUserDao().getUserByEmail(userEmail);
 
@@ -289,6 +305,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public boolean isUserInTeam(final String team) {
       final Optional<Group> group = task.getDaoContextSnapshot().getGroupDao().getAllGroups().stream().filter(g -> g.getName().equals(team)).findFirst();
 
@@ -296,11 +313,13 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String getCurrentLocale() {
       return task.getCurrentLocale();
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void showMessage(final String type, final String message) {
       if (task.getDaoContextSnapshot().increaseMessageCounter() <= Task.MAX_MESSAGES) {
          operations.add(new UserMessageOperation(new UserMessageRequest(type, message)));
@@ -308,7 +327,9 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
-   public void copyValues(final DocumentBridge from, final DocumentBridge to, final List<String> attributes) {
+   @HostAccess.Export
+   public void copyValues(final DocumentBridge from, final DocumentBridge to, final Value attributeIds) {
+      final List<String> attributes = toHostList(attributeIds, String.class);
       if (from != null && to != null) {
          if (from.getDocument().getId() != null) {
             to.getDocument().createIfAbsentMetaData().put(Document.META_ORIGINAL_DOCUMENT_ID, from.getDocument().getId());
@@ -343,6 +364,7 @@ public class LumeerBridge {
       }
    }
 
+   @HostAccess.Export
    public DocumentBridge createDocument(final String collectionId) {
       if (task.getDaoContextSnapshot().increaseCreationCounter() <= getMaxCreatedRecords()) {
          try {
@@ -363,6 +385,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public DocumentBridge getParentDocument(final DocumentBridge sourceDocument) {
       try {
          final String parentId = sourceDocument.getDocument().createIfAbsentMetaData().getString(Document.META_PARENT_ID);
@@ -384,6 +407,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public List<DocumentBridge> getChildDocuments(final DocumentBridge sourceDocument) {
       try {
          final String parentId = sourceDocument.getDocument().getId();
@@ -404,6 +428,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public List<DocumentBridge> getHierarchySiblings(final DocumentBridge sourceDocument) {
       try {
          final DocumentBridge parent = getParentDocument(sourceDocument);
@@ -422,6 +447,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public List<DocumentBridge> getSiblings(final String linkTypeId, final DocumentBridge sourceDocument) {
       try {
          final String sourceDocumentId = sourceDocument.getDocument().getId();
@@ -452,8 +478,17 @@ public class LumeerBridge {
       }
    }
 
+   /** The name of a view (viewId is a string), or the names of views joined by ", " (an array of view ids). */
    @SuppressWarnings("unused")
-   public String getViewName(final String viewId) {
+   @HostAccess.Export
+   public String getViewName(final Value viewIds) {
+      if (viewIds != null && viewIds.hasArrayElements()) {
+         return getViewNames(viewIds);
+      }
+      return getSingleViewName(asText(viewIds));
+   }
+
+   private String getSingleViewName(final String viewId) {
       try {
          if (StringUtils.isNotEmpty(viewId)) {
             final View view = task.getDaoContextSnapshot().getViewDao().getViewById(viewId);
@@ -468,9 +503,9 @@ public class LumeerBridge {
       return "";
    }
 
-   @SuppressWarnings("unused")
-   public String getViewName(final List<String> viewIds) {
+   private String getViewNames(final Value viewIdValues) {
       try {
+         final List<String> viewIds = toHostList(viewIdValues, String.class);
          if (viewIds != null) {
             return viewIds.stream().filter(StringUtils::isNotEmpty).map(viewId ->
                task.getDaoContextSnapshot().getViewDao().getViewById(viewId).getName()
@@ -485,6 +520,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public List<DocumentBridge> readView(final String viewId) {
       try {
          final View view = task.getDaoContextSnapshot().getViewDao().getViewById(viewId);
@@ -504,6 +540,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public LinkOperation setLinkAttribute(final LinkBridge l, final String attrId, final Value value) {
       try {
          final LinkOperation operation = new LinkOperation(l.getLink(), attrId, convertValue(value));
@@ -517,6 +554,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void writePdf(final DocumentBridge d, final String attrId, final String fileName, final boolean overwrite, final String html) throws IOException {
       try {
          if (html.length() > 5L*1024*1024) {
@@ -535,6 +573,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void writePdf(final LinkBridge l, final String attrId, final String fileName, final boolean overwrite, final String html) throws IOException {
       try {
          if (html.length() > 5L*1024*1024) {
@@ -583,6 +622,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String getVariable(final String variableName) {
       try {
          final ResourceVariable variable = task.getDaoContextSnapshot().getResourceVariableDao().getVariableByName(task.getDaoContextSnapshot().getOrganizationId(), task.getDaoContextSnapshot().getProjectId(), variableName);
@@ -599,6 +639,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void sendEmail(final String to, final String fromName, final String subject, final String body, final Value smtpConfig) {
       if (task.getDaoContextSnapshot().increaseEmailCounter() <= Task.MAX_EMAILS) {
          final SmtpConfiguration smtpConfiguration = getSmtpConfiguration(smtpConfig);
@@ -632,6 +673,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void sendEmail(final String to, final String fromName, final String subject, final String body, final DocumentBridge d, final String attrId, final Value smtpConfig) throws Exception {
       if (task.getDaoContextSnapshot().increaseEmailCounter() <= Task.MAX_EMAILS) {
          if (StringUtils.isNotEmpty(to)) {
@@ -659,6 +701,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void sendEmail(final String to, final String fromName, final String subject, final String body, final LinkBridge l, final String attrId, final Value smtpConfig) throws Exception {
       if (task.getDaoContextSnapshot().increaseEmailCounter() <= Task.MAX_EMAILS) {
          if (StringUtils.isNotEmpty(to) && to.split(",").length > Task.MAX_EMAIL_RECIPIENTS) {
@@ -711,6 +754,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public synchronized String formatTemplate(final String template, final Value replacements, final String splitter) {
       if (replacements == null) {
          return "";
@@ -751,6 +795,7 @@ public class LumeerBridge {
       }
    }
 
+   @HostAccess.Export
    public DocumentOperation setDocumentAttribute(final DocumentBridge d, final String attrId, final Value value) {
       try {
          final DocumentOperation operation = setDocumentAttributeInternal(d, attrId, convertValue(value));
@@ -777,6 +822,7 @@ public class LumeerBridge {
       return operation;
    }
 
+   @HostAccess.Export
    public void copyDocumentAttributes(final DocumentBridge source, final DocumentBridge target) {
       try {
          source.getDocument().getData().forEach((key, val) -> {
@@ -798,6 +844,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void removeDocument(final DocumentBridge d) {
       if (task.getDaoContextSnapshot().increaseDeletionCounter() <= getMaxCreatedRecords()) {
          try {
@@ -810,6 +857,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void removeLink(final LinkBridge l) {
       if (task.getDaoContextSnapshot().increaseDeletionCounter() <= getMaxCreatedRecords()) {
          try {
@@ -822,6 +870,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void removeDocumentsInView(final String viewId) {
       try {
          final View view = task.getDaoContextSnapshot().getViewDao().getViewById(viewId);
@@ -843,6 +892,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public LinkBridge linkDocuments(final DocumentBridge d1, final DocumentBridge d2, final String linkTypeId) {
       if (task.getDaoContextSnapshot().increaseCreationCounter() <= getMaxCreatedRecords()) {
          try {
@@ -866,11 +916,13 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void printAttribute(final DocumentBridge d, final String attrId) {
       printAttribute2(d, attrId, false); // overloading is not handled well in GraalVM
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void printAttribute2(final DocumentBridge d, final String attrId, final boolean skipPrintDialog) {
       final SelectedWorkspace workspace = task.getDaoContextSnapshot().getSelectedWorkspace();
       if (!printed && workspace.getOrganization().isPresent() && workspace.getProject().isPresent()) {
@@ -889,11 +941,13 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void printText(final String text) {
       printText2(text, false); // overloading is not handled well in GraalVM
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void printText2(final String text, final boolean skipPrintDialog) {
       final SelectedWorkspace workspace = task.getDaoContextSnapshot().getSelectedWorkspace();
       if (!printed && workspace.getOrganization().isPresent() && workspace.getProject().isPresent()) {
@@ -912,11 +966,13 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void printAttribute(final LinkBridge l, final String attrId) {
       printAttribute2(l, attrId, false); // overloading is not handled well in GraalVM
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void printAttribute2(final LinkBridge l, final String attrId, final boolean skipPrintDialog) {
       final SelectedWorkspace workspace = task.getDaoContextSnapshot().getSelectedWorkspace();
       if (!printed && workspace.getOrganization().isPresent() && workspace.getProject().isPresent()) {
@@ -934,12 +990,53 @@ public class LumeerBridge {
       }
    }
 
-   @SuppressWarnings({ "unused", "rawtypes" })
-   public int getListSize(final List list) {
-      return list == null ? 0 : list.size();
+   @SuppressWarnings("unused")
+   @HostAccess.Export
+   public int getListSize(final Value list) {
+      if (list == null || list.isNull()) {
+         return 0;
+      }
+      if (!list.hasArrayElements()) {
+         throw new IllegalArgumentException("An array expected, got " + list);
+      }
+      return (int) list.getArraySize();
+   }
+
+   /** A JS array from automation code as a Java list (the sandbox does not map JS arrays to List parameters). */
+   private static <T> List<T> toHostList(final Value value, final Class<T> type) {
+      if (value == null || value.isNull()) {
+         return null;
+      }
+      if (!value.hasArrayElements()) {
+         throw new IllegalArgumentException("An array expected, got " + value);
+      }
+      final long size = value.getArraySize();
+      final List<T> result = new ArrayList<>((int) size);
+      for (long i = 0; i < size; i++) {
+         final Value element = value.getArrayElement(i);
+         result.add(type == String.class ? type.cast(asText(element)) : asHost(element, type));
+      }
+      return result;
+   }
+
+   /** A script value as text: null for null or undefined, otherwise the string or its text. */
+   private static String asText(final Value value) {
+      if (value == null || value.isNull()) {
+         return null;
+      }
+      return value.isString() ? value.asString() : value.toString();
+   }
+
+   /** A host object passed from a script (a record or a link): null for null or undefined. */
+   private static <T> T asHost(final Value value, final Class<T> type) {
+      if (value == null || value.isNull()) {
+         return null;
+      }
+      return type.cast(value.asHostObject());
    }
 
    @SuppressWarnings({ "unused" })
+   @HostAccess.Export
    public String getSelectionListValues(final String listName) {
       final Optional<SelectionList> found = task.getDaoContextSnapshot().getSelectionListDao().getAllLists(List.of(task.getDaoContextSnapshot().getProjectId())).stream().filter(l -> l.getName().equals(listName)).findFirst();
 
@@ -951,6 +1048,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings({ "unused" })
+   @HostAccess.Export
    public String getSelectionListDisplayValues(final String listName) {
       final Optional<SelectionList> found = task.getDaoContextSnapshot().getSelectionListDao().getAllLists(List.of(task.getDaoContextSnapshot().getProjectId())).stream().filter(l -> l.getName().equals(listName)).findFirst();
 
@@ -1006,6 +1104,7 @@ public class LumeerBridge {
       return result;
    }
 
+   @HostAccess.Export
    public List<LinkBridge> getLinks(DocumentBridge d, String linkTypeId) {
       try {
          final List<LinkInstance> links = getLinkInstances(d.getDocument().getId(), linkTypeId);
@@ -1030,6 +1129,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public DocumentBridge getLinkDocument(final LinkBridge l, final String collectionId) {
       try {
          List<Document> documents = task.getDaoContextSnapshot().getDocumentDao().getDocumentsByIds(l.getLink().getDocumentIds().toArray(new String[0]));
@@ -1051,6 +1151,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public Value getDocumentCreationDate(final DocumentBridge d) {
       try {
          return Value.asValue(d.getDocument().getCreationDate());
@@ -1074,6 +1175,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String getDocumentCreatedBy(final DocumentBridge d) {
       try {
          return getUser(d.getDocument().getCreatedBy());
@@ -1084,6 +1186,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public Value getDocumentUpdateDate(final DocumentBridge d) {
       try {
          return Value.asValue(d.getDocument().getUpdateDate());
@@ -1094,6 +1197,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public String getDocumentUpdatedBy(final DocumentBridge d) {
       try {
          return getUser(d.getDocument().getUpdatedBy());
@@ -1103,6 +1207,7 @@ public class LumeerBridge {
       }
    }
 
+   @HostAccess.Export
    public List<DocumentBridge> getLinkedDocuments(DocumentBridge d, String linkTypeId) {
       try {
          final LinkType linkType = task.getDaoContextSnapshot().getLinkTypeDao().getLinkType(linkTypeId);
@@ -1151,8 +1256,17 @@ public class LumeerBridge {
       return Value.asValue(o);
    }
 
+   /** The attribute value of a link, or the list of attribute values of an array of links. */
    @SuppressWarnings("unused")
-   public Value getLinkAttribute(final LinkBridge l, final String attrId) {
+   @HostAccess.Export
+   public Value getLinkAttribute(final Value links, final String attrId) {
+      if (links != null && links.hasArrayElements()) {
+         return Value.asValue(getLinksAttribute(links, attrId));
+      }
+      return getSingleLinkAttribute(asHost(links, LinkBridge.class), attrId);
+   }
+
+   private Value getSingleLinkAttribute(final LinkBridge l, final String attrId) {
       try {
          if (l.getLink() == null || l.getLink().getData() == null) {
             return Value.asValue(null);
@@ -1165,7 +1279,17 @@ public class LumeerBridge {
       }
    }
 
-   public Value getDocumentAttribute(final DocumentBridge d, final String attrId) {
+   /** The attribute value of a record, or the list of attribute values of an array of records. */
+   @SuppressWarnings("unused")
+   @HostAccess.Export
+   public Value getDocumentAttribute(final Value documents, final String attrId) {
+      if (documents != null && documents.hasArrayElements()) {
+         return Value.asValue(getDocumentsAttribute(documents, attrId));
+      }
+      return getSingleDocumentAttribute(asHost(documents, DocumentBridge.class), attrId);
+   }
+
+   private Value getSingleDocumentAttribute(final DocumentBridge d, final String attrId) {
       try {
          if (d.getDocument() == null || d.getDocument().getData() == null) {
             return Value.asValue(null);
@@ -1178,9 +1302,9 @@ public class LumeerBridge {
       }
    }
 
-   @SuppressWarnings("unused")
-   public List<Value> getLinkAttribute(final List<LinkBridge> links, final String attrId) {
+   private List<Value> getLinksAttribute(final Value linkValues, final String attrId) {
       try {
+         final List<LinkBridge> links = toHostList(linkValues, LinkBridge.class);
          final List<Value> result = new ArrayList<>();
          links.forEach(link -> result.add(filterValue(link.getLink() != null && link.getLink().getData() != null ? link.getLink().getData().get(attrId) : Value.asValue(null))));
 
@@ -1191,8 +1315,9 @@ public class LumeerBridge {
       }
    }
 
-   public List<Value> getDocumentAttribute(List<DocumentBridge> docs, String attrId) {
+   private List<Value> getDocumentsAttribute(final Value docValues, final String attrId) {
       try {
+         final List<DocumentBridge> docs = toHostList(docValues, DocumentBridge.class);
          final List<Value> result = new ArrayList<>();
          docs.forEach(doc -> result.add(filterValue(doc.getDocument() != null && doc.getDocument().getData() != null ? doc.getDocument().getData().get(attrId) : Value.asValue(null))));
 
@@ -1204,11 +1329,13 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void navigate(final String viewId, final DocumentBridge documentBridge, final boolean sidebar, final boolean newWindow) {
       navigate(viewId, documentBridge, "", sidebar, newWindow);
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void navigate(final String viewId, final String search, final boolean sidebar, final boolean newWindow) {
       navigate(viewId, null, search, sidebar, newWindow);
    }
@@ -1242,6 +1369,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void shareView(final String viewId, final String userEmail, final String roles) {
       try {
          final SelectedWorkspace workspace = task.getDaoContextSnapshot().getSelectedWorkspace();
@@ -1265,6 +1393,7 @@ public class LumeerBridge {
    }
 
    @SuppressWarnings("unused")
+   @HostAccess.Export
    public void sendEmail(final String email, final String subject, final String body) {
       try {
          operations.add(new SendEmailOperation(new SendEmailRequest(subject, email, body)));
