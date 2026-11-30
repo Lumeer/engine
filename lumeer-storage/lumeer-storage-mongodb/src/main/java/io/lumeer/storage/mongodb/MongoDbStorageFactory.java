@@ -22,6 +22,7 @@ import io.lumeer.api.SelectedWorkspace;
 import io.lumeer.engine.api.data.DataStorage;
 import io.lumeer.engine.api.data.StorageConnection;
 import io.lumeer.storage.api.DataStorageFactory;
+import io.lumeer.storage.api.StorageCleaner;
 import io.lumeer.storage.api.dao.context.DaoContextSnapshot;
 import io.lumeer.storage.mongodb.dao.context.MongoDaoContextSnapshotFactory;
 
@@ -41,5 +42,10 @@ public class MongoDbStorageFactory implements DataStorageFactory {
    @Override
    public DaoContextSnapshot getDaoContextSnapshot(final DataStorage systemDataStorage, final DataStorage userDataStorage, final SelectedWorkspace selectedWorkspace) {
       return (new MongoDaoContextSnapshotFactory()).getInstance(systemDataStorage, userDataStorage, selectedWorkspace);
+   }
+
+   @Override
+   public StorageCleaner getStorageCleaner(final DataStorage systemDataStorage, final DataStorage userDataStorage) {
+      return new MongoStorageCleaner(systemDataStorage, userDataStorage);
    }
 }

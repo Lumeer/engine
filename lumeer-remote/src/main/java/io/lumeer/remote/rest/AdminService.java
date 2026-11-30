@@ -18,6 +18,7 @@
  */
 package io.lumeer.remote.rest;
 
+import io.lumeer.api.model.AdminJob;
 import io.lumeer.api.model.AdminOrganizationDetail;
 import io.lumeer.api.model.AdminOrganizationsPage;
 import io.lumeer.api.model.Organization;
@@ -26,6 +27,7 @@ import io.lumeer.api.model.Role;
 import io.lumeer.api.model.ServiceLimits;
 import io.lumeer.api.model.User;
 import io.lumeer.api.view.UserViews;
+import io.lumeer.core.facade.AdminCleanupFacade;
 import io.lumeer.core.facade.AdminFacade;
 
 import com.fasterxml.jackson.annotation.JsonView;
@@ -58,6 +60,9 @@ public class AdminService extends AbstractService {
 
    @Inject
    private AdminFacade adminFacade;
+
+   @Inject
+   private AdminCleanupFacade adminCleanupFacade;
 
    @GET
    @Path("organizations")
@@ -138,5 +143,37 @@ public class AdminService extends AbstractService {
    @JsonView(UserViews.DefaultView.class)
    public List<User> searchUsers(@QueryParam("search") final String search) {
       return adminFacade.searchUsers(search);
+   }
+
+   @GET
+   @Path("cleanup/organizations")
+   public AdminJob getOrganizationsCleanup() {
+      return adminCleanupFacade.getOrganizationsCleanup();
+   }
+
+   /**
+    * Starts the deletion of all organizations without a login for the given number of months. It runs in background,
+    * the progress is read with GET.
+    */
+   @POST
+   @Path("cleanup/organizations")
+   public AdminJob startOrganizationsCleanup(@QueryParam("monthsOld") final int months) {
+      return adminCleanupFacade.startOrganizationsCleanup(months);
+   }
+
+   @GET
+   @Path("cleanup/orphans")
+   public AdminJob getOrphans() {
+      return adminCleanupFacade.getOrphans();
+   }
+
+   /**
+    * Starts the search for what deleted organizations, projects, tables and link types left behind. It runs in background,
+    * the result is read with GET.
+    */
+   @POST
+   @Path("cleanup/orphans")
+   public AdminJob startOrphans(@QueryParam("remove") @DefaultValue("false") final boolean remove) {
+      return adminCleanupFacade.startOrphans(remove);
    }
 }

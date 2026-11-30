@@ -60,7 +60,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoResourceCommentDao extends MongoProjectScopedDao implements ResourceCommentDao {
 
-   private static final String PREFIX = "comments_p-";
+   public static final String PREFIX = "comments_p-";
 
    @Inject
    private Event<CreateResourceComment> createResourceCommentEvent;

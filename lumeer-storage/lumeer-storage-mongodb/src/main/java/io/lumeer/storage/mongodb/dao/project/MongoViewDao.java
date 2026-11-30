@@ -62,7 +62,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoViewDao extends MongoProjectScopedDao implements ViewDao {
 
-   private static final String PREFIX = "views_p-";
+   public static final String PREFIX = "views_p-";
 
    @Inject
    private Event<CreateResource> createResourceEvent;

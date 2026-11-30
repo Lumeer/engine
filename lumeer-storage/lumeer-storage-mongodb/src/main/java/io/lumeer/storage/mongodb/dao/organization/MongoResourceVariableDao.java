@@ -54,7 +54,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoResourceVariableDao extends MongoOrganizationScopedDao implements ResourceVariableDao {
 
-   private static final String PREFIX = "resourceVariables_o-";
+   public static final String PREFIX = "resourceVariables_o-";
 
    @Inject
    private Event<CreateResourceVariable> createEvent;

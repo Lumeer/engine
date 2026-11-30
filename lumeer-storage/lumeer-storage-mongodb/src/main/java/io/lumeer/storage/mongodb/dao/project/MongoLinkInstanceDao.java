@@ -64,7 +64,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoLinkInstanceDao extends MongoProjectScopedDao implements LinkInstanceDao {
 
-   private static final String PREFIX = "linkinstances_p-";
+   public static final String PREFIX = "linkinstances_p-";
 
    @Inject
    private Event<CreateLinkInstance> createLinkInstanceEvent;

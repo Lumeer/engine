@@ -61,7 +61,7 @@ import jakarta.enterprise.context.RequestScoped;
 public class MongoDataDao extends MongoCollectionScopedDao implements DataDao {
 
    private static final String ID = "_id";
-   private static final String PREFIX = "data_c-";
+   public static final String PREFIX = "data_c-";
 
    @Override
    public void createDataRepository(final String collectionId) {

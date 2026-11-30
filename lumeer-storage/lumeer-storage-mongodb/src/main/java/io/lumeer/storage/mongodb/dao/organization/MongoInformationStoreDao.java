@@ -40,7 +40,7 @@ import java.util.Date;
 
 public class MongoInformationStoreDao extends MongoOrganizationScopedDao implements InformationStoreDao {
 
-   private static final String PREFIX = "informationStore_o-";
+   public static final String PREFIX = "informationStore_o-";
 
    private static final long TIME_TO_KEEP = 60L * 60 * 1000;
 

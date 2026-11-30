@@ -49,7 +49,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoDashboardDataDao extends MongoProjectScopedDao implements DashboardDataDao {
 
-   private static final String PREFIX = "dashboard-data_p-";
+   public static final String PREFIX = "dashboard-data_p-";
 
    @Inject
    private Event<UpdateDashboardData> updateEvent;

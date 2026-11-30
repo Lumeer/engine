@@ -48,7 +48,7 @@ import java.util.stream.Collectors;
 
 public class MongoAuditRecordDao extends MongoProjectScopedDao implements AuditDao {
 
-   private static final String PREFIX = "auditlog_p-";
+   public static final String PREFIX = "auditlog_p-";
 
    @Override
    public void createRepository(final Project project) {

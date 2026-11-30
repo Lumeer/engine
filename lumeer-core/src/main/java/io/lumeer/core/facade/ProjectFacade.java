@@ -49,10 +49,13 @@ import io.lumeer.core.util.Utils;
 import io.lumeer.engine.api.data.DataDocument;
 import io.lumeer.storage.api.dao.AuditDao;
 import io.lumeer.storage.api.dao.CollectionDao;
+import io.lumeer.storage.api.dao.DashboardDataDao;
 import io.lumeer.storage.api.dao.DataDao;
+import io.lumeer.storage.api.dao.DefaultViewConfigDao;
 import io.lumeer.storage.api.dao.DelayedActionDao;
 import io.lumeer.storage.api.dao.DocumentDao;
 import io.lumeer.storage.api.dao.FavoriteItemDao;
+import io.lumeer.storage.api.dao.FunctionDao;
 import io.lumeer.storage.api.dao.LinkDataDao;
 import io.lumeer.storage.api.dao.LinkInstanceDao;
 import io.lumeer.storage.api.dao.LinkTypeDao;
@@ -77,12 +80,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
 
 @RequestScoped
 public class ProjectFacade extends AbstractFacade {
+
+   private static final Logger log = Logger.getLogger(ProjectFacade.class.getName());
 
    private final static SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssX");
 
@@ -133,6 +140,18 @@ public class ProjectFacade extends AbstractFacade {
    private ResourceCommentDao resourceCommentDao;
 
    @Inject
+   private FunctionDao functionDao;
+
+   @Inject
+   private FileAttachmentFacade fileAttachmentFacade;
+
+   @Inject
+   private DashboardDataDao dashboardDataDao;
+
+   @Inject
+   private DefaultViewConfigDao defaultViewConfigDao;
+
+   @Inject
    private EventLogFacade eventLogFacade;
 
    @Inject
@@ -161,6 +180,7 @@ public class ProjectFacade extends AbstractFacade {
       this.favoriteItemDao = daoContextSnapshot.getFavoriteItemDao();
       this.sequenceDao = daoContextSnapshot.getSequenceDao();
       this.resourceCommentDao = daoContextSnapshot.getResourceCommentDao();
+      this.functionDao = daoContextSnapshot.getFunctionDao();
       this.selectionListDao = daoContextSnapshot.getSelectionListDao();
       this.resourceVariableDao = daoContextSnapshot.getResourceVariableDao();
       this.permissionsChecker = PermissionsChecker.getPermissionsChecker(authenticatedUser, daoContextSnapshot);
@@ -382,6 +402,12 @@ public class ProjectFacade extends AbstractFacade {
    }
 
    void deleteProjectScopedRepositories(Project project) {
+      // records are stored per table and per link type, so they go first while the tables and link types are still known
+      collectionDao.setProject(project);
+      collectionDao.getAllCollectionIds().forEach(dataDao::deleteDataRepository);
+      linkTypeDao.setProject(project);
+      linkTypeDao.getAllLinkTypes().forEach(linkType -> linkDataDao.deleteDataRepository(linkType.getId()));
+
       collectionDao.deleteRepository(project);
       documentDao.deleteRepository(project);
       viewDao.deleteRepository(project);
@@ -389,6 +415,16 @@ public class ProjectFacade extends AbstractFacade {
       linkInstanceDao.deleteRepository(project);
       sequenceDao.deleteRepository(project);
       auditDao.deleteRepository(project);
+      functionDao.deleteRepository(project);
+      resourceCommentDao.setProject(project);
+      resourceCommentDao.deleteRepository(project);
+      // these two are not available when the facade works on a snapshot of DAOs
+      if (dashboardDataDao != null) {
+         dashboardDataDao.deleteRepository(project);
+      }
+      if (defaultViewConfigDao != null) {
+         defaultViewConfigDao.deleteRepository(project);
+      }
 
       favoriteItemDao.removeFavoriteCollectionsByProjectFromUsers(project.getId());
       favoriteItemDao.removeFavoriteDocumentsByProjectFromUsers(project.getId());
@@ -397,6 +433,20 @@ public class ProjectFacade extends AbstractFacade {
          String organizationId = workspaceKeeper.getOrganization().get().getId();
          resourceVariableDao.deleteInProject(organizationId, project.getId());
          delayedActionDao.deleteAllScheduledActions(organizationId + "/" + project.getId());
+         removeFileAttachments(workspaceKeeper.getOrganization().get(), project);
+      }
+   }
+
+   private void removeFileAttachments(final Organization organization, final Project project) {
+      // not available when the facade works on a snapshot of DAOs
+      if (fileAttachmentFacade == null) {
+         return;
+      }
+      try {
+         fileAttachmentFacade.removeAllFileAttachments(organization, project);
+      } catch (Exception e) {
+         // the file storage is another service, its failure does not stop the deletion; the records of the files stay and the cleanup of orphaned data finds them
+         log.log(Level.WARNING, "Unable to remove the files of project " + project.getId() + ".", e);
       }
    }
 

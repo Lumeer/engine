@@ -38,4 +38,6 @@ public interface DataStorageFactory {
    }
 
    DaoContextSnapshot getDaoContextSnapshot(final DataStorage systemDataStorage, final DataStorage userDataStorage, final SelectedWorkspace selectedWorkspace);
+
+   StorageCleaner getStorageCleaner(final DataStorage systemDataStorage, final DataStorage userDataStorage);
 }

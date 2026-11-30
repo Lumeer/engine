@@ -22,7 +22,10 @@ import static io.lumeer.test.util.LumeerAssertions.assertPermissions;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.AssertionsForInterfaceTypes.assertThat;
 
+import io.lumeer.api.model.Collection;
+import io.lumeer.api.model.FileAttachment;
 import io.lumeer.api.model.Group;
+import io.lumeer.api.model.LinkType;
 import io.lumeer.api.model.Organization;
 import io.lumeer.api.model.Permission;
 import io.lumeer.api.model.Permissions;
@@ -37,7 +40,15 @@ import io.lumeer.core.auth.PermissionCheckerUtil;
 import io.lumeer.core.auth.PermissionsChecker;
 import io.lumeer.core.exception.NoResourcePermissionException;
 import io.lumeer.engine.IntegrationTestBase;
+import io.lumeer.engine.annotation.UserDataStorage;
+import io.lumeer.engine.api.data.DataDocument;
+import io.lumeer.engine.api.data.DataStorage;
+import io.lumeer.storage.api.dao.CollectionDao;
+import io.lumeer.storage.api.dao.DataDao;
+import io.lumeer.storage.api.dao.FileAttachmentDao;
 import io.lumeer.storage.api.dao.GroupDao;
+import io.lumeer.storage.api.dao.LinkDataDao;
+import io.lumeer.storage.api.dao.LinkTypeDao;
 import io.lumeer.storage.api.dao.OrganizationDao;
 import io.lumeer.storage.api.dao.ProjectDao;
 import io.lumeer.storage.api.dao.UserDao;
@@ -50,7 +61,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import jakarta.inject.Inject;
 
@@ -59,6 +72,25 @@ public class ProjectFacadeIT extends IntegrationTestBase {
 
    @Inject
    private ProjectDao projectDao;
+
+   @Inject
+   private CollectionDao collectionDao;
+
+   @Inject
+   private LinkTypeDao linkTypeDao;
+
+   @Inject
+   private DataDao dataDao;
+
+   @Inject
+   private LinkDataDao linkDataDao;
+
+   @Inject
+   private FileAttachmentDao fileAttachmentDao;
+
+   @Inject
+   @UserDataStorage
+   private DataStorage dataStorage;
 
    @Inject
    private ProjectFacade projectFacade;
@@ -222,6 +254,38 @@ public class ProjectFacadeIT extends IntegrationTestBase {
 
       assertThatThrownBy(() -> projectDao.getProjectByCode(CODE1))
             .isInstanceOf(ResourceNotFoundException.class);
+   }
+
+   @Test
+   public void testDeleteProjectWithItsRecords() {
+      final Project project = createProject(CODE1);
+      collectionDao.setProject(project);
+      linkTypeDao.setProject(project);
+      final Collection first = collectionDao.createCollection(new Collection("first", "first", ICON, COLOR, new Permissions()));
+      final Collection second = collectionDao.createCollection(new Collection("second", "second", ICON, COLOR, new Permissions()));
+      final LinkType linkType = linkTypeDao.createLinkType(new LinkType("link", Arrays.asList(first.getId(), second.getId()), Collections.emptyList(), null, null, null));
+      dataDao.createDataRepository(first.getId());
+      dataDao.createDataRepository(second.getId());
+      linkDataDao.createDataRepository(linkType.getId());
+      dataDao.createData(first.getId(), "5aedf1030b4e0ec3f46502d8", new DataDocument("a1", "value"));
+      linkDataDao.createData(linkType.getId(), "5aedf1030b4e0ec3f46502d9", new DataDocument("a1", "value"));
+
+      final List<String> storage = List.of("data_c-" + first.getId(), "data_c-" + second.getId(), "linkData_c-" + linkType.getId(),
+            "collections_p-" + project.getId(), "linktypes_p-" + project.getId());
+      assertThat(dataStorage.getAllCollections()).containsAll(storage);
+
+      final Project otherProject = createProject(CODE2);
+      fileAttachmentDao.createFileAttachment(new FileAttachment(organization.getId(), project.getId(), first.getId(), "5aedf1030b4e0ec3f46502d8", "a1", "file.txt", "", FileAttachment.AttachmentType.DOCUMENT));
+      fileAttachmentDao.createFileAttachment(new FileAttachment(organization.getId(), project.getId(), linkType.getId(), "5aedf1030b4e0ec3f46502d9", "a1", "file.txt", "", FileAttachment.AttachmentType.LINK));
+      fileAttachmentDao.createFileAttachment(new FileAttachment(organization.getId(), otherProject.getId(), first.getId(), "5aedf1030b4e0ec3f46502d8", "a1", "kept.txt", "", FileAttachment.AttachmentType.DOCUMENT));
+
+      projectFacade.deleteProject(project.getId());
+
+      assertThat(dataStorage.getAllCollections()).doesNotContainAnyElementsOf(storage)
+                                                 .noneMatch(name -> name.endsWith("_p-" + project.getId()));
+      assertThat(fileAttachmentDao.findAllFileAttachments(organization, project, first.getId(), FileAttachment.AttachmentType.DOCUMENT)).isEmpty();
+      assertThat(fileAttachmentDao.findAllFileAttachments(organization, project, linkType.getId(), FileAttachment.AttachmentType.LINK)).isEmpty();
+      assertThat(fileAttachmentDao.findAllFileAttachments(organization, otherProject, first.getId(), FileAttachment.AttachmentType.DOCUMENT)).hasSize(1);
    }
 
    @Test

@@ -45,9 +45,9 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoFavoriteItemDao extends MongoOrganizationScopedDao implements FavoriteItemDao {
 
-   private static final String PREFIX_COLLECTIONS = "fav_collection-";
-   private static final String PREFIX_DOCUMENTS = "fav_document-";
-   private static final String PREFIX_VIEWS = "fav_view-";
+   public static final String PREFIX_COLLECTIONS = "fav_collection-";
+   public static final String PREFIX_DOCUMENTS = "fav_document-";
+   public static final String PREFIX_VIEWS = "fav_view-";
 
    private static final String PROJECT_ID = "projectId";
    private static final String USER_ID = "userId";

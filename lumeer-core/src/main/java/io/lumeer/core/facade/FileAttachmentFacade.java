@@ -435,6 +435,20 @@ public class FileAttachmentFacade extends AbstractFacade {
       }
    }
 
+   /**
+    * Removes the files of all tables and link types of the project together with their records.
+    */
+   void removeAllFileAttachments(final Organization organization, final Project project) {
+      // not checking access right - only have package access
+
+      if (!adapter.removeAllFiles(adapter.getProjectLocation(organization.getId(), project.getId()))) {
+         // the records are the only way to find the files later
+         throw new IllegalStateException("Some files of project " + project.getId() + " could not be removed.");
+      }
+
+      fileAttachmentDao.removeAllFileAttachments(organization, project);
+   }
+
    void removeAllFileAttachments(final String collectionId, final FileAttachment.AttachmentType type) {
       // not checking access right - only have package access
 
