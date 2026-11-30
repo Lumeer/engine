@@ -105,11 +105,6 @@ public class MongoFileAttachmentDao extends MongoSystemScopedDao implements File
    }
 
    @Override
-   public FileAttachment findFileAttachment(final FileAttachment fileAttachment) {
-      return databaseCollection().find(idFilter(fileAttachment.getId())).first();
-   }
-
-   @Override
    public List<FileAttachment> findFileAttachments(final java.util.Collection<String> fileAttachmentIds) {
       Bson filter = idsFilter(fileAttachmentIds);
       if (filter == null) {

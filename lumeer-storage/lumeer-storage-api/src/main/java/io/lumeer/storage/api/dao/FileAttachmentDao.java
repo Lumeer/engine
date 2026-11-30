@@ -35,8 +35,6 @@ public interface FileAttachmentDao {
 
    FileAttachment findFileAttachment(String fileAttachmentId);
 
-   FileAttachment findFileAttachment(FileAttachment fileAttachment);
-
    List<FileAttachment> findFileAttachments(java.util.Collection<String> fileAttachmentId);
 
    List<FileAttachment> findAllFileAttachments(Organization organization, Project project, String collectionId, FileAttachment.AttachmentType type);
