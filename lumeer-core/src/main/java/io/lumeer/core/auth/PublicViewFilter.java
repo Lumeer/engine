@@ -35,10 +35,20 @@ public class PublicViewFilter implements AuthFilter, Serializable {
 
    @Override
    public FilterResult doFilter(final HttpServletRequest req, final HttpServletResponse res) throws IOException, ServletException {
-      if (req.getPathInfo() != null && req.getPathInfo().startsWith("/p/")) {
+      if (isPublicView(req)) {
          return FilterResult.NEXT;
       }
 
       return FilterResult.CONTINUE;
+   }
+
+   /**
+    * Checks whether the request goes to the routes with the content of public projects. These are served without any login.
+    *
+    * @param req the request to check.
+    * @return whether the request goes to the routes with the content of public projects.
+    */
+   public static boolean isPublicView(final HttpServletRequest req) {
+      return req.getPathInfo() != null && req.getPathInfo().startsWith("/p/");
    }
 }

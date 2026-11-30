@@ -35,6 +35,25 @@ public class RequestDataKeeper {
 
    private String timezone;
 
+   private boolean guest;
+
+   /**
+    * A guest request comes without any login, to a route that serves public content. It is served as a user
+    * who has no rights anywhere, see {@link AuthenticatedUser#getCurrentUser()}.
+    *
+    * @return whether the current request is served as a guest.
+    */
+   public boolean isGuest() {
+      return guest;
+   }
+
+   /**
+    * Marks the current request as a guest request. The mark cannot be taken back.
+    */
+   public void markGuest() {
+      this.guest = true;
+   }
+
    public String getCorrelationId() {
       return correlationId;
    }

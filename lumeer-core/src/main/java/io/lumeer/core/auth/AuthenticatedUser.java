@@ -64,6 +64,17 @@ public class AuthenticatedUser implements Serializable {
 
    public static final String DEFAULT_USERNAME = "aturing";
    public static final String DEFAULT_EMAIL = "aturing@lumeer.io";
+
+   /**
+    * ID of the guest user. It has the form of a regular ID, so that it can be used in queries, but no stored user has it.
+    */
+   public static final String GUEST_USER_ID = "000000000000000000000000";
+   public static final String GUEST_USER_NAME = "Guest";
+   public static final String GUEST_USER_EMAIL = "";
+
+   @Inject
+   private RequestDataKeeper requestDataKeeper;
+
    @Inject
    private HttpServletRequest request;
 
@@ -122,7 +133,17 @@ public class AuthenticatedUser implements Serializable {
       this.authUserInfo = authUserInfo;
    }
 
+   /**
+    * Gets the user the current request is served as. A guest request (see {@link RequestDataKeeper#isGuest()}) gets a user
+    * who is not stored and has no rights anywhere, whoever is logged in the session.
+    *
+    * @return the current user.
+    */
    public User getCurrentUser() {
+      if (isGuest()) {
+         return getGuestUser();
+      }
+
       if (authUserInfo.user == null) {
          checkLocalUser(DEFAULT_EMAIL);
       }
@@ -321,6 +342,10 @@ public class AuthenticatedUser implements Serializable {
     * @return The name of currently logged in user.
     */
    public String getUserName() {
+      if (isGuest()) {
+         return GUEST_USER_NAME;
+      }
+
       return authUserInfo.user != null && authUserInfo.user.getName() != null ? authUserInfo.user.getName() : DEFAULT_USERNAME;
    }
 
@@ -330,6 +355,10 @@ public class AuthenticatedUser implements Serializable {
     * @return The email of currently logged in user.
     */
    public String getUserEmail() {
+      if (isGuest()) {
+         return GUEST_USER_EMAIL;
+      }
+
       return authUserInfo.user != null && authUserInfo.user.getEmail() != null ? authUserInfo.user.getEmail() : DEFAULT_EMAIL;
    }
 
@@ -339,6 +368,10 @@ public class AuthenticatedUser implements Serializable {
     * @return The email verification status of the currently logged in user.
     */
    public Boolean getUserEmailVerified() {
+      if (isGuest()) {
+         return false;
+      }
+
       return authUserInfo.user != null && authUserInfo.user.isEmailVerified();
    }
 
@@ -349,6 +382,10 @@ public class AuthenticatedUser implements Serializable {
     * @return whether the email of the current user is verified.
     */
    public boolean hasVerifiedEmail() {
+      if (isGuest()) {
+         return false;
+      }
+
       if (authUserInfo.user == null) {
          return System.getenv("SKIP_SECURITY") != null;
       }
@@ -357,6 +394,24 @@ public class AuthenticatedUser implements Serializable {
 
    public String getUserSessionId() {
       return request.getSession().getId();
+   }
+
+   /**
+    * Checks whether the current request is served as a guest.
+    *
+    * @return whether the current request is served as a guest.
+    */
+   public boolean isGuest() {
+      return requestDataKeeper.isGuest();
+   }
+
+   /**
+    * Gets the user of the requests without any login to the routes with public content.
+    *
+    * @return a user who is not stored and has no rights anywhere.
+    */
+   public static User getGuestUser() {
+      return new User(GUEST_USER_ID, GUEST_USER_NAME, GUEST_USER_EMAIL, new HashSet<>());
    }
 
    public static User getMachineUser() {

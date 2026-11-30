@@ -194,6 +194,10 @@ public class SearchFacade extends AbstractFacade {
    }
 
    private Tuple<List<Document>, List<LinkInstance>> searchTasksDocumentsAndLinks(final Query query, boolean isPublic, boolean includeChildDocuments) {
+      if (isPublic && !permissionsChecker.isPublic()) {
+         return new Tuple<>(Collections.emptyList(), Collections.emptyList());
+      }
+
       final List<Collection> collections = collectionDao.getCollectionsByPurpose(CollectionPurposeType.Tasks);
       final List<LinkType> linkTypes = Collections.emptyList(); // we don't fetch links for tasks
       final Query tasksQuery = modifyQueryForTasks(isPublic, query, collections);
@@ -487,7 +491,12 @@ public class SearchFacade extends AbstractFacade {
    }
 
    private Tuple<List<Collection>, List<LinkType>> getReadResources(boolean isPublic, Query query) {
-      if (isPublic && this.permissionsChecker.isPublic()) {
+      if (isPublic) {
+         // the public search depends only on the project being public, never on the rights of the caller
+         if (!permissionsChecker.isPublic()) {
+            return new Tuple<>(Collections.emptyList(), Collections.emptyList());
+         }
+
          var collections = collectionDao.getAllCollections();
          var linkTypes = linkTypeDao.getAllLinkTypes();
          return new Tuple<>(collections, linkTypes);

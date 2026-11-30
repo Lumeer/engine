@@ -76,6 +76,8 @@ public class Auth0FilterTest {
    private AuthenticatedUser authenticatedUser;
    private UserAuth0Utils userAuth0Utils;
    private FilterChain chain;
+   private RequestDataKeeper requestDataKeeper;
+   private AllowedHostsFilter allowedHostsFilter;
    private final AtomicReference<AuthenticatedUser.AuthUserInfo> session = new AtomicReference<>(new AuthenticatedUser.AuthUserInfo());
    private String token;
 
@@ -95,7 +97,7 @@ public class Auth0FilterTest {
       set(target, "log", Logger.getLogger(Auth0FilterTest.class.getName()));
       set(target, "authenticatedUser", authenticatedUser);
       set(target, "sentryFacade", mock(SentryFacade.class));
-      final AllowedHostsFilter allowedHostsFilter = mock(AllowedHostsFilter.class);
+      allowedHostsFilter = mock(AllowedHostsFilter.class);
       when(allowedHostsFilter.doFilter(any(), any())).thenReturn(FilterResult.CONTINUE);
       final HeadersFilter headersFilter = mock(HeadersFilter.class);
       when(headersFilter.doFilter(any(), any())).thenReturn(FilterResult.CONTINUE);
@@ -110,6 +112,8 @@ public class Auth0FilterTest {
       set(target, "optionsResendVerificationEmailFilter", optionsFilter);
       set(target, "resendVerificationEmailFilter", resendFilter);
       set(target, "publicViewFilter", publicViewFilter);
+      requestDataKeeper = new RequestDataKeeper();
+      set(target, "requestDataKeeper", requestDataKeeper);
       set(target, "requestSigner", mock(RequestSigner.class));
       set(target, "userAuth0Utils", userAuth0Utils);
       set(target, "skipSecurity", false);
@@ -246,6 +250,66 @@ public class Auth0FilterTest {
       verify(res).sendError(HttpServletResponse.SC_UNAUTHORIZED);
       verify(chain, never()).doFilter(any(), any());
       assertThat(session.get().user).isNull();
+   }
+
+   /**
+    * The routes with the content of public projects are served as a guest, whatever the request or the session carries.
+    */
+   @Test
+   public void publicRequestIsServedAsGuest() throws Exception {
+      setField(filter, "publicViewFilter", new PublicViewFilter());
+      final User sessionUser = new User(EMAIL);
+      session.get().user = sessionUser;
+      final HttpServletRequest req = request("/p/organizations/5f0000000000000000000001/projects/5f0000000000000000000002/tasks");
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+
+      filter.doFilter(req, res, chain);
+
+      assertThat(requestDataKeeper.isGuest()).isTrue();
+      verify(chain).doFilter(req, res);
+      verify(authenticatedUser, never()).checkUser(anyBoolean());
+      verify(authenticatedUser, never()).setAuthUserInfo(any());
+      assertThat(session.get().user).isSameAs(sessionUser);
+   }
+
+   @Test
+   public void publicRequestIsGuestBeforeFiltersAreInitialized() throws Exception {
+      final AtomicReference<Boolean> guestDuringInit = new AtomicReference<>();
+      doAnswer(invocation -> {
+         guestDuringInit.set(requestDataKeeper.isGuest());
+         return null;
+      }).when(allowedHostsFilter).init(any());
+
+      filter.doFilter(request("/p/organizations/5f0000000000000000000001/projects/5f0000000000000000000002"), mock(HttpServletResponse.class), chain);
+
+      assertThat(guestDuringInit.get()).isTrue();
+   }
+
+   @Test
+   public void publicRequestWithTestUserIsServedAsGuest() throws Exception {
+      setField(filter, "publicViewFilter", new PublicViewFilter());
+      setField(filter, "skipSecurity", true);
+      final HttpServletRequest req = request("/p/organizations/5f0000000000000000000001/projects/5f0000000000000000000002/documents");
+      when(req.getHeader("Test-User")).thenReturn("somebody@lumeer.io");
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+
+      filter.doFilter(req, res, chain);
+
+      assertThat(requestDataKeeper.isGuest()).isTrue();
+      verify(chain).doFilter(req, res);
+      verify(authenticatedUser, never()).checkUser(anyBoolean());
+      verify(authenticatedUser, never()).setAuthUserInfo(any());
+   }
+
+   @Test
+   public void otherRequestsAreNotGuests() throws Exception {
+      setField(filter, "publicViewFilter", new PublicViewFilter());
+
+      for (final String path : new String[] { "/organizations", "/templates", "/templates/data/5f0000000000000000000001/5f0000000000000000000002", "/projects/p/1", "/pusher" }) {
+         filter.doFilter(request(path), mock(HttpServletResponse.class), chain);
+      }
+
+      assertThat(requestDataKeeper.isGuest()).isFalse();
    }
 
    /**

@@ -169,6 +169,55 @@ public class FileAttachmentFacade extends AbstractFacade {
       return presignFileAttachment(fileAttachment, false);
    }
 
+   /**
+    * Lists the file attachments of a collection or a link type of the current public project, with download links.
+    * As with {@link #getPublicFileAttachment(String)}, the check does not depend on the caller: the attachments
+    * only have to belong to existing records of this project.
+    *
+    * @param resourceId Either collection or link type ID.
+    * @param type       The type of file attachment.
+    * @return The file attachments of the existing records, nothing when the project is not public.
+    */
+   public List<FileAttachment> getPublicFileAttachments(final String resourceId, final FileAttachment.AttachmentType type) {
+      if (!permissionsChecker.isPublic()) {
+         return List.of();
+      }
+
+      final List<FileAttachment> attachments = fileAttachmentDao.findAllFileAttachments(getOrganization(), getProject(), resourceId, type);
+      if (attachments.isEmpty()) {
+         return List.of();
+      }
+
+      final Set<String> parentIds = attachments.stream().map(FileAttachment::getDocumentId).collect(Collectors.toSet());
+      final Set<String> existingParentIds = existingParentRecordIds(resourceId, type, parentIds);
+
+      return attachments.stream()
+                        .filter(fileAttachment -> existingParentIds.contains(fileAttachment.getDocumentId()))
+                        .map(fileAttachment -> presignFileAttachment(fileAttachment, false))
+                        .collect(Collectors.toList());
+   }
+
+   /**
+    * Finds which of the given records exist in the given collection or link type of the current project.
+    * Nothing exists in a collection or a link type that is missing itself.
+    */
+   private Set<String> existingParentRecordIds(final String resourceId, final FileAttachment.AttachmentType type, final Set<String> recordIds) {
+      try {
+         if (type.equals(FileAttachment.AttachmentType.DOCUMENT)) {
+            final String collectionId = collectionDao.getCollectionById(resourceId).getId(); // fails for a missing collection
+            return documentDao.getDocumentsByCollection(collectionId, recordIds)
+                              .stream().map(Document::getId).collect(Collectors.toSet());
+         } else {
+            final String linkTypeId = linkTypeDao.getLinkType(resourceId).getId(); // fails for a missing link type
+            return linkInstanceDao.getLinkInstances(recordIds)
+                                  .stream().filter(linkInstance -> linkTypeId.equals(linkInstance.getLinkTypeId()))
+                                  .map(LinkInstance::getId).collect(Collectors.toSet());
+         }
+      } catch (ResourceNotFoundException | StorageException | IllegalArgumentException e) {
+         return Set.of();
+      }
+   }
+
    public List<FileAttachment> getAllFileAttachments(final String collectionId, final String documentId, final String attributeId, final FileAttachment.AttachmentType type) {
       if (type.equals(FileAttachment.AttachmentType.DOCUMENT)) {
          checkCanReadDocument(collectionId, documentId);

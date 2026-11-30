@@ -58,12 +58,12 @@ public class TemplateService extends AbstractService {
    @GET
    @Path("data/code/{organizationId:[0-9a-fA-F]{24}}/{templateCode:[a-zA-Z0-9_]{2,6}}")
    public TemplateData getTemplateDataByCode(@PathParam("organizationId") final String organizationId, @PathParam("templateCode") final String templateCode) {
-      return templateFacade.getTemplateDataByCode(organizationId, templateCode);
+      return templateFacade.getPublicTemplateDataByCode(organizationId, templateCode);
    }
 
    @GET
    @Path("data/{organizationId:[0-9a-fA-F]{24}}/{templateId:[0-9a-fA-F]{24}}")
    public TemplateData getTemplateData(@PathParam("organizationId") final String organizationId, @PathParam("templateId") final String templateId) {
-      return templateFacade.getTemplateData(organizationId, templateId);
+      return templateFacade.getPublicTemplateData(organizationId, templateId);
    }
 }
