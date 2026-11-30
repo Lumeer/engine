@@ -25,6 +25,9 @@ import io.lumeer.api.model.Document;
 import io.lumeer.api.model.FileAttachment;
 import io.lumeer.api.model.LinkInstance;
 import io.lumeer.api.model.LinkType;
+import io.lumeer.api.model.Organization;
+import io.lumeer.api.model.Project;
+import io.lumeer.api.model.ResourceType;
 import io.lumeer.core.adapter.FileAttachmentAdapter;
 import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
 import io.lumeer.core.util.DocumentUtils;
@@ -47,6 +50,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import jakarta.annotation.PostConstruct;
@@ -91,7 +95,13 @@ public class FileAttachmentFacade extends AbstractFacade {
    }
 
    public List<FileAttachment> createFileAttachments(final List<FileAttachment> fileAttachments) {
-      checkFileAttachmentsCanEdit(fileAttachments);
+      final Set<String> checkedParents = new HashSet<>();
+      fileAttachments.forEach(fileAttachment -> {
+         checkIsInWorkspaceOnCreation(fileAttachment);
+         if (checkedParents.add(getParentKey(fileAttachment))) {
+            checkParentOnCreation(fileAttachment);
+         }
+      });
 
       fileAttachments.forEach(this::setAttachmentMetadataOnCreation);
 
@@ -100,29 +110,8 @@ public class FileAttachmentFacade extends AbstractFacade {
                               .collect(Collectors.toList());
    }
 
-   private void checkFileAttachmentsCanEdit(final List<FileAttachment> fileAttachments) {
-      Set<String> checkedDocumentIds = new HashSet<>();
-      Set<String> checkedLinkInstanceIds = new HashSet<>();
-
-      fileAttachments.forEach(fileAttachment -> {
-         if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
-            if (!checkedDocumentIds.contains(fileAttachment.getDocumentId())) {
-               checkCanEditDocument(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-               checkedDocumentIds.add(fileAttachment.getDocumentId());
-            }
-         } else if (!checkedLinkInstanceIds.contains(fileAttachment.getDocumentId())) {
-            checkCanEditLinkInstance(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-            checkedLinkInstanceIds.add(fileAttachment.getDocumentId());
-         }
-      });
-   }
-
    public FileAttachment createFileAttachment(final FileAttachment fileAttachment) {
-      if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
-         checkCanEditDocument(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-      } else {
-         checkCanEditLinkInstance(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-      }
+      checkCanCreate(fileAttachment);
 
       setAttachmentMetadataOnCreation(fileAttachment);
       return presignFileAttachment(fileAttachmentDao.createFileAttachment(fileAttachment), true);
@@ -134,27 +123,50 @@ public class FileAttachmentFacade extends AbstractFacade {
    }
 
    public FileAttachment createFileAttachment(final FileAttachment fileAttachment, final byte[] data) {
-      if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
-         checkCanEditDocument(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-      } else {
-         checkCanEditLinkInstance(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-      }
+      checkCanCreate(fileAttachment);
 
       return adapter.createFileAttachment(fileAttachment, data);
    }
 
+   /**
+    * Gets a file attachment of the current workspace for a signed-in user.
+    * A public project gives no extra rights here, anonymous visitors use {@link #getPublicFileAttachment(String)}.
+    *
+    * @param fileAttachmentId ID of the file attachment.
+    * @param write            true to get an upload link (needs the right to edit the parent record), false to get a download link (needs the right to read it).
+    * @return The file attachment with its presigned link.
+    */
    public FileAttachment getFileAttachment(final String fileAttachmentId, final boolean write) {
-      final FileAttachment fileAttachment = fileAttachmentDao.findFileAttachment(fileAttachmentId);
+      final FileAttachment fileAttachment = findFileAttachmentInWorkspace(fileAttachmentId);
 
-      if (!permissionsChecker.isPublic()) {
-         if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
-            checkCanEditDocument(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-         } else {
-            checkCanEditLinkInstance(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-         }
+      if (write) {
+         checkCanEdit(fileAttachment);
+      } else {
+         checkCanRead(fileAttachment);
       }
 
       return presignFileAttachment(fileAttachment, write);
+   }
+
+   /**
+    * Gets a file attachment of the current public project with a download link, never an upload link.
+    * The check does not depend on the caller: every record of a public project is readable, so the attachment
+    * only has to belong to this project and to an existing record.
+    *
+    * @param fileAttachmentId ID of the file attachment.
+    * @return The file attachment with its presigned download link.
+    */
+   public FileAttachment getPublicFileAttachment(final String fileAttachmentId) {
+      if (!permissionsChecker.isPublic()) {
+         throw fileAttachmentNotFound();
+      }
+
+      final FileAttachment fileAttachment = findFileAttachmentInWorkspace(fileAttachmentId);
+      if (!parentRecordExists(fileAttachment)) {
+         throw fileAttachmentNotFound();
+      }
+
+      return presignFileAttachment(fileAttachment, false);
    }
 
    public List<FileAttachment> getAllFileAttachments(final String collectionId, final String documentId, final String attributeId, final FileAttachment.AttachmentType type) {
@@ -256,52 +268,54 @@ public class FileAttachmentFacade extends AbstractFacade {
       }
    }
 
+   /**
+    * Renames the stored file attachment with the given ID. Only the ID and the file name are taken from the parameter.
+    */
    public FileAttachment renameFileAttachment(final FileAttachment fileAttachment) {
-      if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
-         checkCanEditDocument(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-      } else {
-         checkCanEditLinkInstance(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-      }
-
-      final FileAttachment storedFileAttachment = fileAttachmentDao.findFileAttachment(fileAttachment);
+      final FileAttachment storedFileAttachment = findFileAttachmentInWorkspace(fileAttachment.getId());
+      checkCanEdit(storedFileAttachment);
 
       if (storedFileAttachment.getFileName().equals(fileAttachment.getFileName())) {
-         return fileAttachment;
+         return storedFileAttachment;
       }
 
       checkFileAttachmentName(fileAttachment);
 
       storedFileAttachment.setFileName(fileAttachment.getFileName());
 
-      return fileAttachmentDao.updateFileAttachment(fileAttachment);
+      return fileAttachmentDao.updateFileAttachment(storedFileAttachment);
    }
 
+   /**
+    * Removes the file attachments of the current workspace with the given IDs. IDs that are not known in this workspace are skipped.
+    */
    public void removeFileAttachments(final java.util.Collection<String> fileAttachmentIds) {
-      final List<FileAttachment> fileAttachments = fileAttachmentDao.findFileAttachments(fileAttachmentIds);
+      final List<FileAttachment> fileAttachments = fileAttachmentDao.findFileAttachments(fileAttachmentIds).stream()
+                                                                    .filter(this::isInWorkspace)
+                                                                    .collect(Collectors.toList());
 
-      checkFileAttachmentsCanEdit(fileAttachments);
+      final Set<String> checkedParents = new HashSet<>();
+      fileAttachments.forEach(fileAttachment -> {
+         if (checkedParents.add(getParentKey(fileAttachment))) {
+            checkCanEdit(fileAttachment);
+         }
+      });
 
       adapter.removeFileAttachments(fileAttachments);
    }
 
    public void removeFileAttachment(final String fileAttachmentId) {
-      final FileAttachment fileAttachment = fileAttachmentDao.findFileAttachment(fileAttachmentId);
-
-      if (fileAttachment != null) {
-         removeFileAttachment(fileAttachment);
-      } else {
-         throw new InvalidValueException("File attachment with the given ID was not found.");
-      }
-   }
-
-   public void removeFileAttachment(final FileAttachment fileAttachment) {
-      if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
-         checkCanEditDocument(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-      } else {
-         checkCanEditLinkInstance(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
-      }
+      final FileAttachment fileAttachment = findFileAttachmentInWorkspace(fileAttachmentId);
+      checkCanEdit(fileAttachment);
 
       adapter.removeFileAttachment(fileAttachment);
+   }
+
+   /**
+    * Removes the stored file attachment with the ID of the given one. Nothing else is taken from the parameter.
+    */
+   public void removeFileAttachment(final FileAttachment fileAttachment) {
+      removeFileAttachment(fileAttachment.getId());
    }
 
    private FileAttachment presignFileAttachment(final FileAttachment fileAttachment, final boolean write) {
@@ -402,6 +416,94 @@ public class FileAttachmentFacade extends AbstractFacade {
                      type
                )
          );
+      }
+   }
+
+   private boolean isInWorkspace(final FileAttachment fileAttachment) {
+      final Organization organization = getOrganization();
+      final Project project = getProject();
+
+      return organization != null && project != null
+            && Objects.equals(organization.getId(), fileAttachment.getOrganizationId())
+            && Objects.equals(project.getId(), fileAttachment.getProjectId());
+   }
+
+   /**
+    * Finds the stored file attachment. File attachments are stored for all workspaces together,
+    * so one from another workspace must look the same as one that does not exist.
+    */
+   private FileAttachment findFileAttachmentInWorkspace(final String fileAttachmentId) {
+      FileAttachment fileAttachment = null;
+      if (fileAttachmentId != null) {
+         try {
+            fileAttachment = fileAttachmentDao.findFileAttachment(fileAttachmentId);
+         } catch (IllegalArgumentException e) {
+            // not a valid ID, the storage cannot parse it
+         }
+      }
+
+      if (fileAttachment == null || !isInWorkspace(fileAttachment)) {
+         throw fileAttachmentNotFound();
+      }
+
+      return fileAttachment;
+   }
+
+   private ResourceNotFoundException fileAttachmentNotFound() {
+      return new ResourceNotFoundException(ResourceType.DOCUMENT);
+   }
+
+   private void checkCanCreate(final FileAttachment fileAttachment) {
+      checkIsInWorkspaceOnCreation(fileAttachment);
+      checkParentOnCreation(fileAttachment);
+   }
+
+   private void checkIsInWorkspaceOnCreation(final FileAttachment fileAttachment) {
+      if (!isInWorkspace(fileAttachment)) {
+         throw new InvalidValueException("The file attachment does not belong to the current workspace.");
+      }
+   }
+
+   private void checkParentOnCreation(final FileAttachment fileAttachment) {
+      checkCanEdit(fileAttachment);
+
+      if (!parentRecordExists(fileAttachment)) {
+         throw new InvalidValueException("The record of the file attachment does not belong to the given collection or link type.");
+      }
+   }
+
+   // identifies the parent record, so that it is checked just once for several file attachments
+   private String getParentKey(final FileAttachment fileAttachment) {
+      return fileAttachment.getAttachmentType() + "/" + fileAttachment.getCollectionId() + "/" + fileAttachment.getDocumentId();
+   }
+
+   private boolean parentRecordExists(final FileAttachment fileAttachment) {
+      try {
+         if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
+            final Collection collection = collectionDao.getCollectionById(fileAttachment.getCollectionId());
+            return collection.getId().equals(documentDao.getDocumentById(fileAttachment.getDocumentId()).getCollectionId());
+         } else {
+            final LinkType linkType = linkTypeDao.getLinkType(fileAttachment.getCollectionId());
+            return linkType.getId().equals(linkInstanceDao.getLinkInstance(fileAttachment.getDocumentId()).getLinkTypeId());
+         }
+      } catch (ResourceNotFoundException | StorageException | IllegalArgumentException e) {
+         return false;
+      }
+   }
+
+   private void checkCanEdit(final FileAttachment fileAttachment) {
+      if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
+         checkCanEditDocument(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
+      } else {
+         checkCanEditLinkInstance(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
+      }
+   }
+
+   private void checkCanRead(final FileAttachment fileAttachment) {
+      if (fileAttachment.getAttachmentType().equals(FileAttachment.AttachmentType.DOCUMENT)) {
+         checkCanReadDocument(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
+      } else {
+         checkCanReadLinkInstance(fileAttachment.getCollectionId(), fileAttachment.getDocumentId());
       }
    }
 

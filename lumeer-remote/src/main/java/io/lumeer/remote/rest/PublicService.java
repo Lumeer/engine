@@ -146,6 +146,6 @@ public class PublicService extends AbstractService {
    @GET
    @Path("files/{attachmentId}")
    public FileAttachment getFileAttachment(@PathParam("attachmentId") final String fileAttachmentId) {
-      return fileAttachmentFacade.getFileAttachment(fileAttachmentId, false);
+      return fileAttachmentFacade.getPublicFileAttachment(fileAttachmentId);
    }
 }
