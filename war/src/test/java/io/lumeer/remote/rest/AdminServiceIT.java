@@ -146,6 +146,32 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
    }
 
    @Test
+   public void testOrganizationWithValidLicenseIsNeverDeleted() throws InterruptedException {
+      final long now = System.currentTimeMillis();
+      final Organization abandoned = createAbandonedOrganization();
+      final Organization licensed = createAbandonedOrganization("ADM4");
+      final Organization expired = createAbandonedOrganization("ADM5");
+      final Organization free = createAbandonedOrganization("ADM6");
+      createLicense(licensed, license(now - DAY, now + 30 * DAY, Payment.ServiceLevel.BASIC, 10));
+      createLicense(expired, license(now - 60 * DAY, now - 30 * DAY, Payment.ServiceLevel.CORPORATE, 10));
+      createLicense(free, license(now - DAY, now + 30 * DAY, Payment.ServiceLevel.FREE, 10));
+
+      final JsonNode inactive = get(client.target(basePath() + "userLogins/delete").queryParam("monthsOld", 12), JsonNode.class);
+      final List<String> listed = new ArrayList<>();
+      inactive.forEach(organization -> listed.add(organization.get("organizationId").asText()));
+      assertThat(listed).contains(abandoned.getId(), expired.getId(), free.getId()).doesNotContain(licensed.getId());
+
+      final WebTarget cleanup = client.target(adminUrl).path("cleanup/organizations");
+      assertThat(cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke().getStatusInfo()).isEqualTo(Response.Status.OK);
+      final AdminJob job = waitForJob(cleanup);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FINISHED);
+      assertThat(job.getFailed()).isZero();
+
+      final Set<String> ids = organizationDao.getAllOrganizations().stream().map(Organization::getId).collect(Collectors.toSet());
+      assertThat(ids).contains(licensed.getId()).doesNotContain(abandoned.getId(), expired.getId(), free.getId());
+   }
+
+   @Test
    public void testOrganizationsCleanupRunsInBackground() throws InterruptedException {
       final Organization abandoned = createAbandonedOrganization();
       userLoginDao.userLoggedIn(userDao.getUserByEmail(USER).getId());
@@ -514,10 +540,19 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
     * An organization nobody can read, so nobody has ever logged in to it and no whitelisted user protects it.
     */
    private Organization createAbandonedOrganization() {
+      return createAbandonedOrganization("ADM3");
+   }
+
+   private Organization createAbandonedOrganization(final String code) {
       final Organization organization = new Organization();
-      organization.setCode("ADM3");
+      organization.setCode(code);
       organization.setPermissions(new Permissions());
       return organizationDao.createOrganization(organization);
+   }
+
+   private void createLicense(final Organization organization, final Payment payment) {
+      final Response response = organizationTarget(organization).path("payments").request(MediaType.APPLICATION_JSON).buildPost(Entity.json(payment)).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
    }
 
    private AdminJob waitForJob(final WebTarget target) throws InterruptedException {

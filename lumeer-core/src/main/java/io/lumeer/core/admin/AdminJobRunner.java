@@ -37,6 +37,7 @@ import io.lumeer.storage.api.StorageCleaner.Orphan;
 import io.lumeer.storage.api.dao.context.DaoContextSnapshot;
 
 import java.time.ZonedDateTime;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -221,12 +222,20 @@ public class AdminJobRunner extends WorkspaceContext {
       final Map<String, User> usersById = systemDao.getUserDao().getAllUsers().stream().collect(Collectors.toMap(User::getId, user -> user, (first, second) -> first));
       final Map<String, ZonedDateTime> usersLastLogins = systemDao.getUserLoginDao().getUsersLastLogins();
 
+      final Set<String> systemOrganizations = InactiveOrganizations.systemOrganizations(configurationProducer);
+      final Date now = new Date();
+
       return systemDao.getOrganizationDao().getAllOrganizations().stream().filter(organization -> {
+         if (systemOrganizations.contains(organization.getId())) {
+            return false;
+         }
          final DaoContextSnapshot organizationDao = storageFactory.getDaoContextSnapshot(systemStorage, userStorage, new Workspace(organization, null));
          // the codes of projects are only shown in the list, they do not decide anything
          final OrganizationLoginsInfo info = InactiveOrganizations.loginsInfo(organization, usersById, usersLastLogins,
                () -> organizationDao.getGroupDao().getAllGroups(organization.getId()), Set.of());
-         return InactiveOrganizations.isInactive(info, months, whitelistedDomains, whitelistedEmails);
+         return InactiveOrganizations.isInactive(info, months, whitelistedDomains, whitelistedEmails)
+               // asked last, it reads the payments of the organization
+               && !InactiveOrganizations.hasValidLicense(organizationDao.getPaymentDao().getPayments(organization.getId()), now);
       }).collect(Collectors.toList());
    }
 

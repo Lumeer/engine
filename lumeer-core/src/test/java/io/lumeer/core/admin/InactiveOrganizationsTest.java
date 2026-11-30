@@ -23,16 +23,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.lumeer.api.model.Group;
 import io.lumeer.api.model.Organization;
 import io.lumeer.api.model.OrganizationLoginsInfo;
+import io.lumeer.api.model.Payment;
 import io.lumeer.api.model.Permission;
 import io.lumeer.api.model.Permissions;
 import io.lumeer.api.model.Role;
 import io.lumeer.api.model.RoleType;
 import io.lumeer.api.model.User;
+import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.time.ZonedDateTime;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -160,6 +164,58 @@ public class InactiveOrganizationsTest {
       assertThat(InactiveOrganizations.isInactive(info, 12, List.of("acme.com"), List.of())).isFalse();
       assertThat(InactiveOrganizations.isInactive(info, 12, List.of(), List.of("reader@acme.com"))).isFalse();
       assertThat(InactiveOrganizations.isInactive(info, 12, List.of("other.com"), List.of("other@acme.com"))).isTrue();
+   }
+
+   @Test
+   public void organizationsOfTemplatesAndSampleDataBelongToTheSystem() {
+      final DefaultConfigurationProducer configuration = Mockito.mock(DefaultConfigurationProducer.class);
+      Mockito.when(configuration.get(DefaultConfigurationProducer.TEMPLATE_ORG_EN)).thenReturn("5aedf1030b4e0ec3f46502d1");
+      Mockito.when(configuration.get(DefaultConfigurationProducer.TEMPLATE_ORG_CS)).thenReturn(" 5aedf1030b4e0ec3f46502d2 ");
+      Mockito.when(configuration.get(DefaultConfigurationProducer.SAMPLE_DATA_ORG_EN)).thenReturn("5aedf1030b4e0ec3f46502d1");
+      Mockito.when(configuration.get(DefaultConfigurationProducer.SAMPLE_DATA_ORG_CS)).thenReturn("");
+
+      assertThat(InactiveOrganizations.systemOrganizations(configuration)).containsExactlyInAnyOrder("5aedf1030b4e0ec3f46502d1", "5aedf1030b4e0ec3f46502d2");
+   }
+
+   @Test
+   public void nothingBelongsToTheSystemWithoutConfiguration() {
+      final DefaultConfigurationProducer configuration = Mockito.mock(DefaultConfigurationProducer.class);
+
+      assertThat(InactiveOrganizations.systemOrganizations(configuration)).isEmpty();
+   }
+
+   @Test
+   public void paidLicenseThatHasNotEndedIsValid() {
+      final Date today = new Date();
+      final Date past = new Date(today.getTime() - 86_400_000L);
+      final Date future = new Date(today.getTime() + 86_400_000L);
+      final Date farFuture = new Date(today.getTime() + 30 * 86_400_000L);
+
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(), today)).isFalse();
+      assertThat(InactiveOrganizations.hasValidLicense(null, today)).isFalse();
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)), today)).isTrue();
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.CORPORATE)), today)).isTrue();
+      // a license that only starts later protects as well
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(future, farFuture, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)), today)).isTrue();
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, past, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC),
+            license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)), today)).isTrue();
+   }
+
+   @Test
+   public void endedUnpaidAndFreeLicensesAreNotValid() {
+      final Date today = new Date();
+      final Date past = new Date(today.getTime() - 86_400_000L);
+      final Date future = new Date(today.getTime() + 86_400_000L);
+
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, past, Payment.PaymentState.PAID, Payment.ServiceLevel.CORPORATE)), today)).isFalse();
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.FREE)), today)).isFalse();
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.CREATED, Payment.ServiceLevel.BASIC)), today)).isFalse();
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.CANCELED, Payment.ServiceLevel.BASIC)), today)).isFalse();
+      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.REFUNDED, Payment.ServiceLevel.BASIC)), today)).isFalse();
+   }
+
+   private Payment license(final Date start, final Date validUntil, final Payment.PaymentState state, final Payment.ServiceLevel serviceLevel) {
+      return new Payment(null, null, 0, null, start, validUntil, state, serviceLevel, 10, "en", "EUR", null, null);
    }
 
    private OrganizationLoginsInfo info(final List<Group> groups) {

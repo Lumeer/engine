@@ -21,13 +21,16 @@ package io.lumeer.core.admin;
 import io.lumeer.api.model.Group;
 import io.lumeer.api.model.Organization;
 import io.lumeer.api.model.OrganizationLoginsInfo;
+import io.lumeer.api.model.Payment;
 import io.lumeer.api.model.Permission;
 import io.lumeer.api.model.Permissions;
 import io.lumeer.api.model.RoleType;
 import io.lumeer.api.model.User;
 import io.lumeer.api.util.PermissionUtils;
+import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
 
 import java.time.ZonedDateTime;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +38,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Tells which organizations nobody has logged in to for a long time.
@@ -78,6 +82,33 @@ public final class InactiveOrganizations {
                                              .orElse(null);
 
       return new OrganizationLoginsInfo(organization.getId(), organization.getCode(), projectsCodes, emails, lastLogin);
+   }
+
+   /**
+    * Organizations the system itself needs, the sources of templates and of sample data. They are used without anybody
+    * logging in to them, so they are never inactive.
+    *
+    * @return ids of the organizations from the configuration, without those that are not configured
+    */
+   public static Set<String> systemOrganizations(final DefaultConfigurationProducer configuration) {
+      return Stream.of(DefaultConfigurationProducer.TEMPLATE_ORG_EN, DefaultConfigurationProducer.TEMPLATE_ORG_CS,
+                         DefaultConfigurationProducer.SAMPLE_DATA_ORG_EN, DefaultConfigurationProducer.SAMPLE_DATA_ORG_CS)
+                   .map(configuration::get)
+                   .filter(Objects::nonNull)
+                   .map(String::trim)
+                   .filter(id -> !id.isEmpty())
+                   .collect(Collectors.toSet());
+   }
+
+   /**
+    * Tells whether the organization has a paid license that has not ended yet, a running one or one that starts later.
+    * Such an organization is never inactive, whoever logs in to it.
+    */
+   public static boolean hasValidLicense(final List<Payment> payments, final Date now) {
+      return payments != null && payments.stream().anyMatch(payment ->
+            payment.getState() == Payment.PaymentState.PAID
+                  && payment.getServiceLevel() != null && payment.getServiceLevel() != Payment.ServiceLevel.FREE
+                  && payment.getValidUntil() != null && !payment.getValidUntil().before(now));
    }
 
    public static boolean isInactive(final OrganizationLoginsInfo info, final int months, final List<String> whitelistedDomains, final List<String> whitelistedEmails) {

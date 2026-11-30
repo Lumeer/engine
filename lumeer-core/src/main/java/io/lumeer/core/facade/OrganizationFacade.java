@@ -50,6 +50,7 @@ import io.lumeer.storage.api.dao.UserLoginDao;
 import java.time.ZonedDateTime;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -384,9 +385,14 @@ public class OrganizationFacade extends AbstractFacade {
 
       List<String> whitelistedDomains = configurationProducer.getArray(DefaultConfigurationProducer.WHITELIST_USER_DOMAINS);
       List<String> whitelistedEmails = configurationProducer.getArray(DefaultConfigurationProducer.WHITELIST_USER_EMAILS);
+      Set<String> systemOrganizations = InactiveOrganizations.systemOrganizations(configurationProducer);
+      Date now = new Date();
       return getOrganizationsLoginsInfo(descending)
             .stream()
+            .filter(info -> !systemOrganizations.contains(info.getOrganizationId()))
             .filter(info -> InactiveOrganizations.isInactive(info, months, whitelistedDomains, whitelistedEmails))
+            // asked last, it reads the payments of the organization
+            .filter(info -> !InactiveOrganizations.hasValidLicense(paymentDao.getPayments(info.getOrganizationId()), now))
             .collect(Collectors.toList());
    }
 
