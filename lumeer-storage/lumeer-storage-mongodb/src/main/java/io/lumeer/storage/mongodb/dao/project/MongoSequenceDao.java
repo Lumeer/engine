@@ -53,7 +53,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoSequenceDao extends MongoProjectScopedDao implements SequenceDao {
 
-   private static final String PREFIX = "sequences_p-";
+   public static final String PREFIX = "sequences_p-";
 
    @Inject
    private Event<CreateOrUpdateSequence> createOrUpdateSequenceEvent;

@@ -75,7 +75,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoCollectionDao extends MongoProjectScopedDao implements CollectionDao {
 
-   private static final String PREFIX = "collections_p-";
+   public static final String PREFIX = "collections_p-";
 
    @Inject
    private Event<CreateResource> createResourceEvent;

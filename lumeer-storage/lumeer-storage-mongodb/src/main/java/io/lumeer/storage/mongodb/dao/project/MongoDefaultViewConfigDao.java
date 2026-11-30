@@ -48,7 +48,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoDefaultViewConfigDao extends MongoProjectScopedDao implements DefaultViewConfigDao {
 
-   private static final String PREFIX = "default_configs_p-";
+   public static final String PREFIX = "default_configs_p-";
 
    @Inject
    private Event<UpdateDefaultViewConfig> updateDefaultViewConfigEvent;

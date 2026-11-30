@@ -59,6 +59,37 @@ class FileAttachmentAdapter(val lumeerS3Client: LumeerS3Client, val fileAttachme
       }
    }
 
+   /**
+    * Removes all files under the location, however many there are. A single listing returns only a part of them.
+    *
+    * @return false when some files could not be removed, their records must be kept then
+    */
+   fun removeAllFiles(attachmentLocation: String): Boolean {
+      if (!lumeerS3Client.isInitialized) {
+         // without a file storage there are no files
+         return true
+      }
+
+      var previousFirstKey: String? = null
+      while (true) {
+         val objects = lumeerS3Client.listObjects(attachmentLocation)
+         if (objects.isEmpty()) {
+            return true
+         }
+         // the same listing again means that the files cannot be deleted, do not try forever
+         if (objects[0].key == previousFirstKey) {
+            return false
+         }
+         previousFirstKey = objects[0].key
+         lumeerS3Client.deleteObjects(objects)
+      }
+   }
+
+   /**
+    * Location of all files of a project. It ends with a separator, so that it never matches another project.
+    */
+   fun getProjectLocation(organizationId: String, projectId: String): String = "$environment/$organizationId/$projectId/"
+
    fun removeFileAttachment(fileAttachment: FileAttachment) {
       if (lumeerS3Client.isInitialized) {
          lumeerS3Client.deleteObject(getFileAttachmentKey(fileAttachment))

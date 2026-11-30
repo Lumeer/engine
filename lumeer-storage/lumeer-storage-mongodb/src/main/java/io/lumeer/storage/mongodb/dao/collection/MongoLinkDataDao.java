@@ -63,7 +63,7 @@ import jakarta.enterprise.context.RequestScoped;
 public class MongoLinkDataDao extends MongoCollectionScopedDao implements LinkDataDao {
 
    private static final String ID = "_id";
-   private static final String PREFIX = "linkData_c-";
+   public static final String PREFIX = "linkData_c-";
 
    @Override
    public void createDataRepository(final String linkTypeId) {

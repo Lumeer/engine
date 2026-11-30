@@ -56,7 +56,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoGroupDao extends MongoOrganizationScopedDao implements GroupDao {
 
-   private static final String PREFIX = "groups_o-";
+   public static final String PREFIX = "groups_o-";
 
    @Inject
    private Event<CreateOrUpdateGroup> createOrUpdateGroupEvent;

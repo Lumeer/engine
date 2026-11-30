@@ -52,7 +52,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoPaymentDao extends MongoOrganizationScopedDao implements PaymentDao {
 
-   private static final String PREFIX = "payments_o-";
+   public static final String PREFIX = "payments_o-";
 
    @Inject
    private Event<CreateOrUpdatePayment> createOrUpdatePaymentEvent;

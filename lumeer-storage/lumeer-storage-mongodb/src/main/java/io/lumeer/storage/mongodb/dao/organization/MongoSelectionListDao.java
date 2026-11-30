@@ -55,7 +55,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoSelectionListDao extends MongoOrganizationScopedDao implements SelectionListDao {
 
-   private static final String PREFIX = "selectionLists_o-";
+   public static final String PREFIX = "selectionLists_o-";
 
    @Inject
    private Event<CreateSelectionList> createEvent;

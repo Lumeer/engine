@@ -20,9 +20,11 @@ package io.lumeer.remote.rest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.lumeer.api.model.AdminJob;
 import io.lumeer.api.model.Organization;
 import io.lumeer.api.model.Payment;
 import io.lumeer.api.model.Permission;
+import io.lumeer.api.model.Permissions;
 import io.lumeer.api.model.Role;
 import io.lumeer.api.model.RoleType;
 import io.lumeer.api.model.ServiceLimits;
@@ -129,6 +131,76 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
       assertThat(first.get("serviceLevel").asText()).isEqualTo("FREE");
       assertThat(first.get("lastLogin").asLong()).isGreaterThan(0);
       assertThat(first.get("validUntil").isNull()).isTrue();
+   }
+
+   @Test
+   public void testInactiveOrganizationsAreListed() {
+      final Organization abandoned = createAbandonedOrganization();
+      userLoginDao.userLoggedIn(userDao.getUserByEmail(USER).getId());
+
+      final JsonNode inactive = get(client.target(basePath() + "userLogins/delete").queryParam("monthsOld", 12), JsonNode.class);
+
+      final List<String> ids = new ArrayList<>();
+      inactive.forEach(organization -> ids.add(organization.get("organizationId").asText()));
+      assertThat(ids).contains(abandoned.getId()).doesNotContain(organization1.getId(), organization2.getId());
+   }
+
+   @Test
+   public void testOrganizationsCleanupRunsInBackground() throws InterruptedException {
+      final Organization abandoned = createAbandonedOrganization();
+      userLoginDao.userLoggedIn(userDao.getUserByEmail(USER).getId());
+      final WebTarget cleanup = client.target(adminUrl).path("cleanup/organizations");
+
+      final Response response = cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+      final AdminJob started = response.readEntity(AdminJob.class);
+      assertThat(started.getName()).isEqualTo(AdminJob.ORGANIZATIONS_CLEANUP);
+      assertThat(started.getStartedAt()).isNotNull();
+
+      final AdminJob job = waitForJob(cleanup);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FINISHED);
+      assertThat(job.isDryRun()).isFalse();
+      assertThat(job.getOrganizations()).isGreaterThanOrEqualTo(1);
+      assertThat(job.getOrganizationsDeleted()).isEqualTo(job.getOrganizations());
+      assertThat(job.getFailed()).isZero();
+      assertThat(job.getFinishedAt()).isNotNull();
+
+      final Set<String> ids = organizationDao.getAllOrganizations().stream().map(Organization::getId).collect(Collectors.toSet());
+      assertThat(ids).contains(organization1.getId(), organization2.getId()).doesNotContain(abandoned.getId());
+   }
+
+   @Test
+   public void testOrphansAreCountedAndRemovedInBackground() throws InterruptedException {
+      final WebTarget orphans = client.target(adminUrl).path("cleanup/orphans");
+
+      Response response = orphans.request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+
+      AdminJob job = waitForJob(orphans);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FINISHED);
+      assertThat(job.isDryRun()).isTrue();
+      assertThat(job.getOrphanKinds()).containsOnlyKeys("ORGANIZATION", "PROJECT", "TABLE_DATA", "LINK_DATA", "NOTIFICATIONS", "SCHEDULED_ACTIONS", "FILE_ATTACHMENTS");
+      assertThat(job.getOrphansRemoved()).isZero();
+
+      response = orphans.queryParam("remove", true).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+
+      job = waitForJob(orphans);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FINISHED);
+      assertThat(job.isDryRun()).isFalse();
+      assertThat(job.getOrphansRemoved()).isEqualTo(job.getOrphans());
+      assertThat(job.getFailed()).isZero();
+   }
+
+   @Test
+   public void testCleanupIsOnlyForAdministrators() {
+      for (final String path : List.of("cleanup/organizations", "cleanup/orphans")) {
+         final WebTarget target = client.target(adminUrl).path(path);
+         assertThat(target.request(MediaType.APPLICATION_JSON).header(TEST_USER_HEADER, "nobody@example.com").buildGet().invoke().getStatusInfo())
+               .isEqualTo(Response.Status.FORBIDDEN);
+         assertThat(target.request(MediaType.APPLICATION_JSON).header(TEST_USER_HEADER, "nobody@example.com").buildPost(Entity.json("")).invoke().getStatusInfo())
+               .isEqualTo(Response.Status.FORBIDDEN);
+      }
    }
 
    @Test
@@ -436,6 +508,25 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
 
    private WebTarget organizationTarget(final Organization organization) {
       return client.target(organizationsUrl).path(organization.getId());
+   }
+
+   /**
+    * An organization nobody can read, so nobody has ever logged in to it and no whitelisted user protects it.
+    */
+   private Organization createAbandonedOrganization() {
+      final Organization organization = new Organization();
+      organization.setCode("ADM3");
+      organization.setPermissions(new Permissions());
+      return organizationDao.createOrganization(organization);
+   }
+
+   private AdminJob waitForJob(final WebTarget target) throws InterruptedException {
+      AdminJob job = get(target, AdminJob.class);
+      for (int i = 0; i < 300 && job.getState() == AdminJob.State.RUNNING; i++) {
+         Thread.sleep(100);
+         job = get(target, AdminJob.class);
+      }
+      return job;
    }
 
    private List<String> codes(final JsonNode page) {

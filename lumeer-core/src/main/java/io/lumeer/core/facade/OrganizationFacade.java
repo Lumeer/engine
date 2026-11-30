@@ -29,6 +29,7 @@ import io.lumeer.api.model.RoleType;
 import io.lumeer.api.model.ServiceLimits;
 import io.lumeer.api.model.User;
 import io.lumeer.api.model.common.Resource;
+import io.lumeer.core.admin.InactiveOrganizations;
 import io.lumeer.core.cache.WorkspaceCache;
 import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
 import io.lumeer.core.util.CodeGenerator;
@@ -381,62 +382,37 @@ public class OrganizationFacade extends AbstractFacade {
    public List<OrganizationLoginsInfo> getOrganizationsLoginsInfoToDelete(boolean descending, int months) {
       permissionsChecker.checkSystemPermission();
 
-      int safeMonths = Math.max(months, 9);
       List<String> whitelistedDomains = configurationProducer.getArray(DefaultConfigurationProducer.WHITELIST_USER_DOMAINS);
       List<String> whitelistedEmails = configurationProducer.getArray(DefaultConfigurationProducer.WHITELIST_USER_EMAILS);
       return getOrganizationsLoginsInfo(descending)
             .stream()
-            .filter(info -> isLastLoginOlderThanMonths(info, safeMonths) && !containsWhitelistedUsers(info, whitelistedDomains, whitelistedEmails))
+            .filter(info -> InactiveOrganizations.isInactive(info, months, whitelistedDomains, whitelistedEmails))
             .collect(Collectors.toList());
    }
 
    public boolean isLastLoginOlderThanMonths(OrganizationLoginsInfo info, int months) {
-      if (info.getLastLoginDate() == null) {
-         return true;
-      }
-      return info.getLastLoginDate().plusMonths(months).isBefore(ZonedDateTime.now());
+      return InactiveOrganizations.isLastLoginOlderThanMonths(info, months);
    }
 
    public boolean containsWhitelistedUsers(OrganizationLoginsInfo info, List<String> whitelistedDomains, List<String> whitelistedEmails) {
-      return info.getUserEmails().stream().anyMatch(email -> {
-         if (whitelistedEmails.contains(email)) {
-            return true;
-         }
-         var emailDomain = email.substring(email.indexOf("@") + 1);
-         return !emailDomain.isEmpty() && whitelistedDomains.contains(emailDomain);
-      });
+      return InactiveOrganizations.containsWhitelistedUsers(info, whitelistedDomains, whitelistedEmails);
    }
 
    public List<OrganizationLoginsInfo> getOrganizationsLoginsInfo(boolean descending) {
       permissionsChecker.checkSystemPermission();
 
-      List<User> users = userDao.getAllUsers();
+      Map<String, User> usersById = userDao.getAllUsers().stream().collect(Collectors.toMap(User::getId, user -> user, (first, second) -> first));
       Map<String, ZonedDateTime> usersLastLogins = userLoginDao.getUsersLastLogins();
 
       Comparator<OrganizationLoginsInfo> comparator = Comparator.comparing(OrganizationLoginsInfo::getLastLoginDate, Comparator.nullsFirst(Comparator.naturalOrder()));
 
       return organizationDao.getAllOrganizations().stream().map(organization -> {
-                               List<User> usersByOrganization = users.stream()
-                                                                     .filter(user -> permissionsChecker.hasRole(organization, RoleType.Read, user.getId()))
-                                                                     .collect(Collectors.toList());
-
-                               Set<String> usersIds = usersByOrganization.stream().map(User::getId).collect(Collectors.toSet());
-                               Set<String> usersEmails = usersByOrganization.stream().map(User::getEmail).collect(Collectors.toSet());
-
-                               List<ZonedDateTime> lastLogins = usersLastLogins.entrySet().stream()
-                                                                               .filter(entry -> usersIds.contains(entry.getKey()))
-                                                                               .map(Map.Entry::getValue)
-                                                                               .filter(Objects::nonNull)
-                                                                               .sorted()
-                                                                               .collect(Collectors.toList());
-                               ZonedDateTime lastLogin = lastLogins.size() > 0 ? lastLogins.get(lastLogins.size() - 1) : null;
-
                                workspaceKeeper.setOrganization(organization);
                                projectDao.setOrganization(organization);
 
                                Set<String> projectsCodes = projectDao.getProjectsCodes();
 
-                               return new OrganizationLoginsInfo(organization.getId(), organization.getCode(), projectsCodes, usersEmails, lastLogin);
+                               return InactiveOrganizations.loginsInfo(organization, usersById, usersLastLogins, () -> groupDao.getAllGroups(organization.getId()), projectsCodes);
                             })
                             .sorted(descending ? comparator.reversed() : comparator)
                             .collect(Collectors.toList());

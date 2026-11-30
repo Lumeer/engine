@@ -44,7 +44,7 @@ import jakarta.enterprise.context.RequestScoped;
 @RequestScoped
 public class MongoInitialUserDataDao extends MongoOrganizationScopedDao implements InitialUserDataDao {
 
-   private static final String PREFIX = "initialUserData_o-";
+   public static final String PREFIX = "initialUserData_o-";
 
    @Override
    public void createRepository(Organization organization) {

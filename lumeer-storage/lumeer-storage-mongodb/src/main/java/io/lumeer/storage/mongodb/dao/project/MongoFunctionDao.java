@@ -44,7 +44,7 @@ import java.util.stream.Collectors;
 
 public class MongoFunctionDao extends MongoProjectScopedDao implements FunctionDao {
 
-   private static final String PREFIX = "functions_p-";
+   public static final String PREFIX = "functions_p-";
 
    @Override
    public void createRepository(final Project project) {

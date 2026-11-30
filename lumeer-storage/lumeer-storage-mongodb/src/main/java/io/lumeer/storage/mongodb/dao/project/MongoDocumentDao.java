@@ -62,7 +62,7 @@ import jakarta.inject.Inject;
 @RequestScoped
 public class MongoDocumentDao extends MongoProjectScopedDao implements DocumentDao {
 
-   private static final String PREFIX = "documents_p-";
+   public static final String PREFIX = "documents_p-";
 
    @Inject
    private Event<RemoveDocument> removeDocumentEvent;
