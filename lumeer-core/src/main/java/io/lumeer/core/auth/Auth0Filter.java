@@ -89,6 +89,9 @@ public class Auth0Filter implements Filter {
    private PublicViewFilter publicViewFilter;
 
    @Inject
+   private RequestDataKeeper requestDataKeeper;
+
+   @Inject
    private RequestSigner requestSigner;
 
    @Inject
@@ -151,11 +154,16 @@ public class Auth0Filter implements Filter {
 
    @Override
    public void doFilter(final ServletRequest servletRequest, final ServletResponse servletResponse, final FilterChain filterChain) throws IOException, ServletException {
-      // clean caches in a background thread, only one task at a time, checks for clean interval of 60s
-      executor.submit(this::cleanCache);
-
       final HttpServletRequest req = (HttpServletRequest) servletRequest;
       final HttpServletResponse res = (HttpServletResponse) servletResponse;
+
+      // must be the first step, nothing in such a request may be evaluated as a real user, not even the initialization of the filters
+      if (PublicViewFilter.isPublicView(req)) {
+         requestDataKeeper.markGuest();
+      }
+
+      // clean caches in a background thread, only one task at a time, checks for clean interval of 60s
+      executor.submit(this::cleanCache);
 
       log.log(Level.INFO, String.format("Http Request [%s %s %s %d]", req.getMethod(), req.getRequestURI(), req.getRemoteAddr(), req.getContentLengthLong()));
 

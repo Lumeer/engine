@@ -134,13 +134,13 @@ public class PublicService extends AbstractService {
    @GET
    @Path("files/collection/{collectionId:[0-9a-fA-F]{24}}")
    public List<FileAttachment> getFileAttachmentsCollection(@PathParam("collectionId") final String collectionId) {
-      return fileAttachmentFacade.getAllFileAttachments(collectionId, FileAttachment.AttachmentType.DOCUMENT);
+      return fileAttachmentFacade.getPublicFileAttachments(collectionId, FileAttachment.AttachmentType.DOCUMENT);
    }
 
    @GET
    @Path("files/link/{linkTypeId:[0-9a-fA-F]{24}}")
    public List<FileAttachment> getFileAttachmentsLink(@PathParam("linkTypeId") final String linkTypeId) {
-      return fileAttachmentFacade.getAllFileAttachments(linkTypeId, FileAttachment.AttachmentType.LINK);
+      return fileAttachmentFacade.getPublicFileAttachments(linkTypeId, FileAttachment.AttachmentType.LINK);
    }
 
    @GET

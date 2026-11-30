@@ -54,6 +54,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.introspect.JacksonAnnotationIntrospector;
 import com.fasterxml.jackson.databind.type.TypeFactory;
 import com.fasterxml.jackson.module.jaxb.JaxbAnnotationIntrospector;
+import org.bson.types.ObjectId;
 import org.jboss.arquillian.junit5.ArquillianExtension;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -213,6 +214,50 @@ public class TemplatesIT extends ServiceIntegrationTestBase {
       Thread.sleep(500); // allow functions to be executed
 
       assertTemplatesContent(p2, templateContent);
+   }
+
+   /**
+    * The data of a project are given to a caller without any login only when the project is public,
+    * whatever rights the default user has in it.
+    */
+   @Test
+   public void testAnonymousTemplateDataOfPrivateProject() {
+      var privateProject = createProject(CODE1);
+      var dataUrl = basePath() + "templates/data/";
+
+      var byId = client.target(dataUrl + organization.getId() + "/" + privateProject.getId()).request(MediaType.APPLICATION_JSON).buildGet().invoke();
+      var byCode = client.target(dataUrl + "code/" + organization.getId() + "/" + CODE1).request(MediaType.APPLICATION_JSON).buildGet().invoke();
+      var unknown = client.target(dataUrl + organization.getId() + "/" + new ObjectId().toHexString()).request(MediaType.APPLICATION_JSON).buildGet().invoke();
+
+      assertThat(byId.getStatus()).isGreaterThanOrEqualTo(400);
+      assertThat(byId.readEntity(String.class)).doesNotContain(privateProject.getId());
+      assertThat(byCode.getStatus()).isEqualTo(byId.getStatus());
+      assertThat(unknown.getStatus()).isEqualTo(byId.getStatus());
+   }
+
+   @Test
+   public void testAnonymousTemplateDataOfPublicProject() throws InterruptedException, IOException {
+      var publicProject = createProject(CODE1);
+      byte[] templateContent = readAndSaveTemplateContent(publicProject);
+      publicProject.setPublic(true);
+      projectDao.updateProject(publicProject.getId(), publicProject);
+      var imported = readProjectContent(templateContent);
+      var dataUrl = basePath() + "templates/data/";
+
+      var byId = client.target(dataUrl + organization.getId() + "/" + publicProject.getId()).request(MediaType.APPLICATION_JSON).buildGet().invoke();
+      var byCode = client.target(dataUrl + "code/" + organization.getId() + "/" + CODE1).request(MediaType.APPLICATION_JSON).buildGet().invoke();
+
+      assertThat(byId.getStatusInfo()).isEqualTo(Response.Status.OK);
+      assertThat(byCode.getStatusInfo()).isEqualTo(Response.Status.OK);
+
+      // the content is the same as before, including the variables that depend on the rights of the default user
+      for (var response : List.of(byId, byCode)) {
+         var content = new ObjectMapper().readTree(response.readEntity(String.class)).get("content");
+         assertThat(content.get("collections")).hasSize(imported.getCollections().size());
+         assertThat(content.get("documents")).hasSize(imported.getDocuments().size());
+         assertThat(imported.getVariables()).isNotEmpty();
+         assertThat(content.get("variables")).hasSize(imported.getVariables().size());
+      }
    }
 
    private byte[] readAndSaveTemplateContent(Project project) throws InterruptedException {

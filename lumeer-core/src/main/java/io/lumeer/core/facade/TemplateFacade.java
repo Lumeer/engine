@@ -22,6 +22,7 @@ import io.lumeer.api.model.Language;
 import io.lumeer.api.model.Organization;
 import io.lumeer.api.model.Project;
 import io.lumeer.api.model.ProjectContent;
+import io.lumeer.api.model.ResourceType;
 import io.lumeer.api.model.RoleType;
 import io.lumeer.api.model.TemplateData;
 import io.lumeer.core.auth.PermissionsChecker;
@@ -45,6 +46,7 @@ import io.lumeer.engine.api.event.TemplateCreated;
 import io.lumeer.storage.api.dao.OrganizationDao;
 import io.lumeer.storage.api.dao.ProjectDao;
 import io.lumeer.storage.api.dao.context.DaoContextSnapshotFactory;
+import io.lumeer.storage.api.exception.ResourceNotFoundException;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -256,7 +258,26 @@ public class TemplateFacade extends AbstractFacade {
       return getTemplateData(organizationId, dao -> dao.getProjectByCode(projectCode));
    }
 
+   /**
+    * Gets the data of a public project. This is what a caller without any login gets, the rights of the current user play no role,
+    * a project that is not public looks the same as a missing one.
+    */
+   public TemplateData getPublicTemplateData(String organizationId, String projectId) {
+      return getTemplateData(organizationId, dao -> dao.getProjectById(projectId), true);
+   }
+
+   /**
+    * Gets the data of a public project by its code, see {@link #getPublicTemplateData(String, String)}.
+    */
+   public TemplateData getPublicTemplateDataByCode(String organizationId, String projectCode) {
+      return getTemplateData(organizationId, dao -> dao.getProjectByCode(projectCode), true);
+   }
+
    public TemplateData getTemplateData(String organizationId,  java.util.function.Function<ProjectDao, Project> projectFunction) {
+      return getTemplateData(organizationId, projectFunction, false);
+   }
+
+   private TemplateData getTemplateData(String organizationId, java.util.function.Function<ProjectDao, Project> projectFunction, boolean publicOnly) {
       final StringBuilder sb = new StringBuilder();
       var fromOrganization = organizationDao.getOrganizationById(organizationId);
       workspaceKeeper.push();
@@ -265,6 +286,10 @@ public class TemplateFacade extends AbstractFacade {
       var storage = dataStorageProvider.getUserStorage();
       var contextSnapshot = daoContextSnapshotFactory.getInstance(storage, workspaceKeeper);
       var fromProject = projectFunction.apply(contextSnapshot.getProjectDao());
+      if (publicOnly && !fromProject.isPublic()) {
+         workspaceKeeper.pop();
+         throw new ResourceNotFoundException(ResourceType.PROJECT);
+      }
       workspaceKeeper.setWorkspace(fromOrganization, fromProject);
       sb.append("Copied project from ").append(fromOrganization.getCode()).append("/").append(fromProject.getCode());
 
