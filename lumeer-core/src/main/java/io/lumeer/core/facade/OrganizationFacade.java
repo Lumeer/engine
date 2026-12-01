@@ -18,6 +18,7 @@
  */
 package io.lumeer.core.facade;
 
+import io.lumeer.api.SelectedWorkspace;
 import io.lumeer.api.model.InitialUserData;
 import io.lumeer.api.model.Organization;
 import io.lumeer.api.model.OrganizationLoginsInfo;
@@ -34,6 +35,9 @@ import io.lumeer.core.cache.WorkspaceCache;
 import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
 import io.lumeer.core.util.CodeGenerator;
 import io.lumeer.core.util.Utils;
+import io.lumeer.engine.annotation.SystemDataStorage;
+import io.lumeer.engine.api.data.DataStorage;
+import io.lumeer.storage.api.DataStorageFactory;
 import io.lumeer.storage.api.dao.DelayedActionDao;
 import io.lumeer.storage.api.dao.FavoriteItemDao;
 import io.lumeer.storage.api.dao.GroupDao;
@@ -50,19 +54,35 @@ import io.lumeer.storage.api.dao.UserLoginDao;
 import java.time.ZonedDateTime;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
 
 @RequestScoped
 public class OrganizationFacade extends AbstractFacade {
+
+   private static final SelectedWorkspace NO_WORKSPACE = new SelectedWorkspace() {
+      @Override
+      public Optional<Organization> getOrganization() {
+         return Optional.empty();
+      }
+
+      @Override
+      public Optional<Project> getProject() {
+         return Optional.empty();
+      }
+   };
+
+   private static final Logger log = Logger.getLogger(OrganizationFacade.class.getName());
 
    @Inject
    private OrganizationDao organizationDao;
@@ -111,6 +131,16 @@ public class OrganizationFacade extends AbstractFacade {
 
    @Inject
    private DefaultConfigurationProducer configurationProducer;
+
+   @Inject
+   private SystemDatabaseConfigurationFacade systemDatabaseConfigurationFacade;
+
+   @Inject
+   private DataStorageFactory dataStorageFactory;
+
+   @Inject
+   @SystemDataStorage
+   private DataStorage systemDataStorage;
 
    public Organization createOrganization(final Organization organization) {
       Utils.checkCodeSafe(organization.getCode());
@@ -176,6 +206,7 @@ public class OrganizationFacade extends AbstractFacade {
 
       organizationDao.deleteOrganization(organization.getId());
       workspaceCache.removeOrganization(organizationId);
+      removeOrganizationFromUsers(organization.getId());
    }
 
    public Organization getOrganizationByCode(final String code) {
@@ -375,6 +406,7 @@ public class OrganizationFacade extends AbstractFacade {
 
             organizationDao.deleteOrganization(organization.getId());
             workspaceCache.removeOrganization(organization.getId());
+            removeOrganizationFromUsers(organization.getId());
          }
       });
       return loginsInfos.size();
@@ -386,13 +418,12 @@ public class OrganizationFacade extends AbstractFacade {
       List<String> whitelistedDomains = configurationProducer.getArray(DefaultConfigurationProducer.WHITELIST_USER_DOMAINS);
       List<String> whitelistedEmails = configurationProducer.getArray(DefaultConfigurationProducer.WHITELIST_USER_EMAILS);
       Set<String> systemOrganizations = InactiveOrganizations.systemOrganizations(configurationProducer);
-      Date now = new Date();
       return getOrganizationsLoginsInfo(descending)
             .stream()
             .filter(info -> !systemOrganizations.contains(info.getOrganizationId()))
             .filter(info -> InactiveOrganizations.isInactive(info, months, whitelistedDomains, whitelistedEmails))
             // asked last, it reads the payments of the organization
-            .filter(info -> !InactiveOrganizations.hasValidLicense(paymentDao.getPayments(info.getOrganizationId()), now))
+            .filter(info -> !hadPaidLicense(info.getOrganizationId()))
             .collect(Collectors.toList());
    }
 
@@ -432,6 +463,37 @@ public class OrganizationFacade extends AbstractFacade {
       currentUser.setOrganizations(groups);
 
       userDao.updateUser(currentUser.getId(), currentUser);
+   }
+
+   // called only after the organization is deleted, a failed delete leaves its members untouched
+   // the organization is gone whatever happens here, an id left in the users is removed by the user cleanup
+   private void removeOrganizationFromUsers(final String organizationId) {
+      try {
+         userDao.removeOrganization(organizationId);
+      } catch (Exception e) {
+         log.log(Level.WARNING, "Unable to remove deleted organization " + organizationId + " from its users.", e);
+      }
+      userCache.clear();
+   }
+
+   /**
+    * The payments made in an organization are in its own storage, the licenses set in the administration are in the storage of the request.
+    *
+    * @return true when the organization ever paid in either of them, and when that cannot be told
+    */
+   private boolean hadPaidLicense(final String organizationId) {
+      if (InactiveOrganizations.hadPaidLicense(paymentDao.getPayments(organizationId))) {
+         return true;
+      }
+      try {
+         final DataStorage organizationStorage = dataStorageFactory.getStorage(systemDatabaseConfigurationFacade.getDataStorage(organizationId),
+               systemDatabaseConfigurationFacade.getDataStorageDatabase(organizationId), systemDatabaseConfigurationFacade.getDataStorageUseSsl(organizationId));
+         return InactiveOrganizations.hadPaidLicense(
+               dataStorageFactory.getDaoContextSnapshot(systemDataStorage, organizationStorage, NO_WORKSPACE).getPaymentDao().getPayments(organizationId));
+      } catch (Exception e) {
+         log.log(Level.WARNING, "Unable to read the payments of organization " + organizationId + " from its storage, it is kept.", e);
+         return true;
+      }
    }
 
    private void createOrganizationScopedRepositories(Organization organization) {

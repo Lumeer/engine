@@ -28,6 +28,7 @@ public class AdminJob {
 
    public static final String ORGANIZATIONS_CLEANUP = "organizationsCleanup";
    public static final String ORPHANS = "orphans";
+   public static final String USERS_CLEANUP = "usersCleanup";
 
    public enum State {
       /** the job has never been started */
@@ -43,7 +44,11 @@ public class AdminJob {
       FINDING_ORGANIZATIONS,
       DELETING_ORGANIZATIONS,
       FINDING_ORPHANS,
-      REMOVING_ORPHANS
+      REMOVING_ORPHANS,
+      /** ids of organizations that no longer exist are removed from the users */
+      REMOVING_MISSING_ORGANIZATIONS,
+      FINDING_USERS,
+      DELETING_USERS
    }
 
    private String name;
@@ -55,6 +60,24 @@ public class AdminJob {
    private int orphans;
    private int orphansRemoved;
    private int failed;
+   /** users changed by removing the organizations that no longer exist */
+   private int usersUpdated;
+   /** users found for deletion */
+   private int userCandidates;
+   /** users deleted from the database */
+   private int usersDeleted;
+   /** candidates that were not deleted, because they stopped being candidates before their turn */
+   private int usersSkipped;
+   /** deleted users whose identity or email was held by a user again, so the identity was kept */
+   private int usersReturned;
+   /** identities that were removed from Auth0 or were not there at all */
+   private int identitiesRemoved;
+   /** identities that could not be removed from Auth0, they are kept in the list for manual removal */
+   private int identitiesFailed;
+   /** identities that were not removed, because the removal is switched off */
+   private int identitiesSkipped;
+   /** deleted users who had no Auth0 identity */
+   private int usersWithoutIdentity;
    private Map<String, Integer> orphanKinds = new LinkedHashMap<>();
    private Long startedAt;
    private Long updatedAt;
@@ -138,6 +161,78 @@ public class AdminJob {
 
    public void setFailed(final int failed) {
       this.failed = failed;
+   }
+
+   public int getUsersUpdated() {
+      return usersUpdated;
+   }
+
+   public void setUsersUpdated(final int usersUpdated) {
+      this.usersUpdated = usersUpdated;
+   }
+
+   public int getUserCandidates() {
+      return userCandidates;
+   }
+
+   public void setUserCandidates(final int userCandidates) {
+      this.userCandidates = userCandidates;
+   }
+
+   public int getUsersDeleted() {
+      return usersDeleted;
+   }
+
+   public void setUsersDeleted(final int usersDeleted) {
+      this.usersDeleted = usersDeleted;
+   }
+
+   public int getUsersSkipped() {
+      return usersSkipped;
+   }
+
+   public void setUsersSkipped(final int usersSkipped) {
+      this.usersSkipped = usersSkipped;
+   }
+
+   public int getUsersReturned() {
+      return usersReturned;
+   }
+
+   public void setUsersReturned(final int usersReturned) {
+      this.usersReturned = usersReturned;
+   }
+
+   public int getIdentitiesRemoved() {
+      return identitiesRemoved;
+   }
+
+   public void setIdentitiesRemoved(final int identitiesRemoved) {
+      this.identitiesRemoved = identitiesRemoved;
+   }
+
+   public int getIdentitiesFailed() {
+      return identitiesFailed;
+   }
+
+   public void setIdentitiesFailed(final int identitiesFailed) {
+      this.identitiesFailed = identitiesFailed;
+   }
+
+   public int getIdentitiesSkipped() {
+      return identitiesSkipped;
+   }
+
+   public void setIdentitiesSkipped(final int identitiesSkipped) {
+      this.identitiesSkipped = identitiesSkipped;
+   }
+
+   public int getUsersWithoutIdentity() {
+      return usersWithoutIdentity;
+   }
+
+   public void setUsersWithoutIdentity(final int usersWithoutIdentity) {
+      this.usersWithoutIdentity = usersWithoutIdentity;
    }
 
    public Map<String, Integer> getOrphanKinds() {

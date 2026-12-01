@@ -26,6 +26,8 @@ import io.lumeer.api.model.Payment;
 import io.lumeer.api.model.Role;
 import io.lumeer.api.model.ServiceLimits;
 import io.lumeer.api.model.User;
+import io.lumeer.api.model.UserCleanupLeftover;
+import io.lumeer.api.model.UserCleanupPreview;
 import io.lumeer.api.view.UserViews;
 import io.lumeer.core.facade.AdminCleanupFacade;
 import io.lumeer.core.facade.AdminFacade;
@@ -175,5 +177,61 @@ public class AdminService extends AbstractService {
    @Path("cleanup/orphans")
    public AdminJob startOrphans(@QueryParam("remove") @DefaultValue("false") final boolean remove) {
       return adminCleanupFacade.startOrphans(remove);
+   }
+
+   @GET
+   @Path("cleanup/users")
+   public AdminJob getUsersCleanup() {
+      return adminCleanupFacade.getUsersCleanup();
+   }
+
+   /**
+    * Starts the deletion of all users who belong to no organization and did not log in for the given number of months.
+    * It runs in background, the progress is read with GET.
+    */
+   @POST
+   @Path("cleanup/users")
+   public AdminJob startUsersCleanup(@QueryParam("monthsOld") @DefaultValue("12") final int months) {
+      return adminCleanupFacade.startUsersCleanup(months);
+   }
+
+   /**
+    * Tells which users the cleanup would delete now. Nothing is changed.
+    */
+   @GET
+   @Path("cleanup/users/preview")
+   public UserCleanupPreview getUsersCleanupPreview(@QueryParam("monthsOld") @DefaultValue("12") final int months) {
+      return adminCleanupFacade.getUsersCleanupPreview(months);
+   }
+
+   /**
+    * Lists the Auth0 identities of deleted users that were not deleted.
+    */
+   @GET
+   @Path("cleanup/users/identities")
+   public List<UserCleanupLeftover> getUsersCleanupLeftovers() {
+      return adminCleanupFacade.getUsersCleanupLeftovers();
+   }
+
+   /**
+    * Removes one identity from the list. The id is a parameter because it contains characters that do not fit in a path.
+    */
+   @DELETE
+   @Path("cleanup/users/identities")
+   public Response removeUsersCleanupLeftover(@QueryParam("authId") final String authId) {
+      adminCleanupFacade.removeUsersCleanupLeftover(authId);
+
+      return Response.ok().build();
+   }
+
+   /**
+    * Empties the list of identities that were not deleted.
+    */
+   @DELETE
+   @Path("cleanup/users/identities/all")
+   public Response removeUsersCleanupLeftovers() {
+      adminCleanupFacade.removeUsersCleanupLeftovers();
+
+      return Response.ok().build();
    }
 }

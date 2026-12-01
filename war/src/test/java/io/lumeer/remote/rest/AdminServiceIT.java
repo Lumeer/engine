@@ -21,6 +21,8 @@ package io.lumeer.remote.rest;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.lumeer.api.model.AdminJob;
+import io.lumeer.api.model.Group;
+import io.lumeer.api.model.NotificationType;
 import io.lumeer.api.model.Organization;
 import io.lumeer.api.model.Payment;
 import io.lumeer.api.model.Permission;
@@ -29,18 +31,30 @@ import io.lumeer.api.model.Role;
 import io.lumeer.api.model.RoleType;
 import io.lumeer.api.model.ServiceLimits;
 import io.lumeer.api.model.User;
+import io.lumeer.api.model.UserCleanupIdentity;
+import io.lumeer.api.model.UserNotification;
+import io.lumeer.core.admin.AdminJobStore;
 import io.lumeer.core.auth.AuthenticatedUser;
 import io.lumeer.core.facade.OrganizationFacade;
+import io.lumeer.engine.api.data.DataDocument;
+import io.lumeer.storage.api.dao.GroupDao;
 import io.lumeer.storage.api.dao.OrganizationDao;
+import io.lumeer.storage.api.dao.UserCleanupIdentityDao;
 import io.lumeer.storage.api.dao.UserDao;
 import io.lumeer.storage.api.dao.UserLoginDao;
+import io.lumeer.storage.api.dao.UserNotificationDao;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.mongodb.client.MongoDatabase;
+import org.bson.Document;
+import org.bson.types.ObjectId;
 import org.jboss.arquillian.junit5.ArquillianExtension;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -73,6 +87,11 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
 
    private static final long DAY = TimeUnit.DAYS.toMillis(1);
 
+   private static final String DELETED_ORGANIZATION_ID = "5aedf1030b4e0ec3f46502d8";
+   private static final String USERS_CLEANUP_PATH = "cleanup/users";
+   private static final List<String> USERS_CLEANUP_COUNTERS = List.of("usersUpdated", "userCandidates", "usersDeleted", "usersSkipped", "usersReturned",
+         "identitiesRemoved", "identitiesFailed", "identitiesSkipped", "usersWithoutIdentity", "failed");
+
    private String adminUrl;
    private String organizationsUrl;
    private Organization organization1;
@@ -88,7 +107,19 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
    private UserDao userDao;
 
    @Inject
+   private GroupDao groupDao;
+
+   @Inject
    private UserLoginDao userLoginDao;
+
+   @Inject
+   private UserNotificationDao userNotificationDao;
+
+   @Inject
+   private UserCleanupIdentityDao userCleanupIdentityDao;
+
+   @Inject
+   private AdminJobStore adminJobStore;
 
    @BeforeEach
    public void prepare() {
@@ -146,20 +177,20 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
    }
 
    @Test
-   public void testOrganizationWithValidLicenseIsNeverDeleted() throws InterruptedException {
+   public void testOrganizationWithPaidLicenseIsNeverDeleted() throws InterruptedException {
       final long now = System.currentTimeMillis();
       final Organization abandoned = createAbandonedOrganization();
       final Organization licensed = createAbandonedOrganization("ADM4");
       final Organization expired = createAbandonedOrganization("ADM5");
       final Organization free = createAbandonedOrganization("ADM6");
       createLicense(licensed, license(now - DAY, now + 30 * DAY, Payment.ServiceLevel.BASIC, 10));
-      createLicense(expired, license(now - 60 * DAY, now - 30 * DAY, Payment.ServiceLevel.CORPORATE, 10));
+      createLicense(expired, license(now - 1095 * DAY, now - 730 * DAY, Payment.ServiceLevel.CORPORATE, 10));
       createLicense(free, license(now - DAY, now + 30 * DAY, Payment.ServiceLevel.FREE, 10));
 
       final JsonNode inactive = get(client.target(basePath() + "userLogins/delete").queryParam("monthsOld", 12), JsonNode.class);
       final List<String> listed = new ArrayList<>();
       inactive.forEach(organization -> listed.add(organization.get("organizationId").asText()));
-      assertThat(listed).contains(abandoned.getId(), expired.getId(), free.getId()).doesNotContain(licensed.getId());
+      assertThat(listed).contains(abandoned.getId(), free.getId()).doesNotContain(licensed.getId(), expired.getId());
 
       final WebTarget cleanup = client.target(adminUrl).path("cleanup/organizations");
       assertThat(cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke().getStatusInfo()).isEqualTo(Response.Status.OK);
@@ -168,7 +199,7 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
       assertThat(job.getFailed()).isZero();
 
       final Set<String> ids = organizationDao.getAllOrganizations().stream().map(Organization::getId).collect(Collectors.toSet());
-      assertThat(ids).contains(licensed.getId()).doesNotContain(abandoned.getId(), expired.getId(), free.getId());
+      assertThat(ids).contains(licensed.getId(), expired.getId()).doesNotContain(abandoned.getId(), free.getId());
    }
 
    @Test
@@ -227,6 +258,380 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
          assertThat(target.request(MediaType.APPLICATION_JSON).header(TEST_USER_HEADER, "nobody@example.com").buildPost(Entity.json("")).invoke().getStatusInfo())
                .isEqualTo(Response.Status.FORBIDDEN);
       }
+   }
+
+   @Test
+   public void testUsersCleanupDeletesUsersWithoutOrganization() throws InterruptedException {
+      final long now = System.currentTimeMillis();
+      final User admin = userDao.getUserByEmail(USER);
+      userLoginDao.userLoggedIn(admin.getId());
+
+      // the only organization of this user is deleted and the last login is older than the protection period
+      final User away = createOldUser("away", DELETED_ORGANIZATION_ID);
+      away.setAuthIds(Set.of("auth0|away-" + UUID.randomUUID()));
+      userDao.updateUser(away.getId(), away);
+      final long awayLogin = now - 600 * DAY;
+      createLogin(away, awayLogin);
+      userNotificationDao.createNotification(new UserNotification(away.getId(), ZonedDateTime.now().minusDays(600), false, null, NotificationType.ORGANIZATION_SHARED, new DataDocument()));
+      // this one never logged in and has no identity
+      final User never = createOldUser("never");
+
+      final WebTarget cleanup = client.target(adminUrl).path(USERS_CLEANUP_PATH);
+      final WebTarget preview = cleanup.path("preview").queryParam("monthsOld", 12);
+
+      final JsonNode firstPreview = get(preview, JsonNode.class);
+      assertThat(firstPreview.get("months").asInt()).isEqualTo(12);
+      assertThat(firstPreview.get("usersCount").asInt()).isEqualTo(3);
+      assertThat(firstPreview.get("membersCount").asInt()).isEqualTo(1);
+      assertThat(firstPreview.get("withoutOrganizationCount").asInt()).isEqualTo(2);
+      assertThat(firstPreview.get("protectedCount").asInt()).isZero();
+      assertThat(firstPreview.get("protectedCounts").get("RECENT_LOGIN").asInt()).isZero();
+      assertThat(firstPreview.get("candidatesCount").asInt()).isEqualTo(2);
+      assertThat(candidateIds(firstPreview)).containsExactlyInAnyOrder(away.getId(), never.getId());
+
+      final JsonNode awayCandidate = candidate(firstPreview, away.getId());
+      assertThat(awayCandidate.get("email").asText()).isEqualTo(away.getEmail());
+      assertThat(awayCandidate.get("lastLogin").asLong()).isEqualTo(awayLogin);
+      assertThat(awayCandidate.get("createdAt").asLong()).isEqualTo(new ObjectId(away.getId()).getDate().getTime());
+      final JsonNode neverCandidate = candidate(firstPreview, never.getId());
+      assertThat(neverCandidate.get("lastLogin").isNull()).isTrue();
+      assertThat(neverCandidate.get("createdAt").asLong()).isEqualTo(new ObjectId(never.getId()).getDate().getTime());
+
+      // the preview changes nothing
+      assertThat(get(preview, JsonNode.class)).isEqualTo(firstPreview);
+      assertThat(userDao.getUserById(away.getId()).getOrganizations()).containsExactly(DELETED_ORGANIZATION_ID);
+      assertThat(userDao.getUserById(never.getId())).isNotNull();
+      assertThat(userLoginDao.getUsersLastLogins()).containsKey(away.getId());
+      assertThat(userNotificationDao.getRecentNotifications(away.getId())).hasSize(1);
+      assertThat(get(cleanup, AdminJob.class).getState()).isEqualTo(AdminJob.State.NONE);
+
+      final Response response = cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+      final AdminJob started = response.readEntity(AdminJob.class);
+      assertThat(started.getName()).isEqualTo(AdminJob.USERS_CLEANUP);
+      assertThat(started.getStartedAt()).isNotNull();
+
+      final AdminJob job = waitForJob(cleanup);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FINISHED);
+      assertThat(job.getMessage()).isNull();
+      assertThat(job.getFinishedAt()).isNotNull();
+      assertThat(job.getUsersUpdated()).isEqualTo(1);
+      assertThat(job.getUserCandidates()).isEqualTo(2);
+      assertThat(job.getUsersDeleted()).isEqualTo(2);
+      assertThat(job.getUsersSkipped()).isZero();
+      assertThat(job.getUsersReturned()).isZero();
+      // there is no Auth0 with the security switched off
+      assertThat(job.getIdentitiesSkipped()).isEqualTo(1);
+      assertThat(job.getIdentitiesRemoved()).isZero();
+      assertThat(job.getIdentitiesFailed()).isZero();
+      assertThat(job.getUsersWithoutIdentity()).isEqualTo(1);
+      assertThat(job.getFailed()).isZero();
+
+      final JsonNode jobJson = get(cleanup, JsonNode.class);
+      USERS_CLEANUP_COUNTERS.forEach(counter -> assertThat(jobJson.has(counter)).as(counter).isTrue());
+      assertThat(jobJson.get("usersDeleted").asInt()).isEqualTo(2);
+      assertThat(jobJson.get("phase").asText()).isEqualTo("DELETING_USERS");
+
+      assertThat(userDao.getUserById(away.getId())).isNull();
+      assertThat(userDao.getUserById(never.getId())).isNull();
+      assertThat(userLoginDao.getUsersLastLogins()).doesNotContainKey(away.getId()).containsKey(admin.getId());
+      assertThat(userNotificationDao.getRecentNotifications(away.getId())).isEmpty();
+      assertThat(userDao.getUserById(admin.getId())).isNotNull();
+      assertThat(get(cleanup.path("identities"), JsonNode.class)).isEmpty();
+
+      final JsonNode lastPreview = get(preview, JsonNode.class);
+      assertThat(lastPreview.get("usersCount").asInt()).isEqualTo(1);
+      assertThat(lastPreview.get("candidates")).isEmpty();
+   }
+
+   @Test
+   public void testUsersCleanupKeepsMembersAndProtectedUsers() throws InterruptedException {
+      final User admin = userDao.getUserByEmail(USER);
+      // an administrator who belongs to no organization
+      for (final Organization organization : List.of(organization1, organization2)) {
+         final Organization stored = organizationDao.getOrganizationById(organization.getId());
+         stored.getPermissions().removeUserPermission(admin.getId());
+         organizationDao.updateOrganization(stored.getId(), stored);
+         workspaceCache.updateOrganization(stored.getId(), stored);
+      }
+      admin.setOrganizations(Set.of());
+      userDao.updateUser(admin.getId(), admin);
+
+      final User member = createOldUser("member", DELETED_ORGANIZATION_ID, organization1.getId());
+      final User recent = createOldUser("recent");
+      userLoginDao.userLoggedIn(recent.getId());
+      final User fresh = createUser("fresh");
+
+      final WebTarget cleanup = client.target(adminUrl).path(USERS_CLEANUP_PATH);
+
+      final JsonNode preview = get(cleanup.path("preview").queryParam("monthsOld", 12), JsonNode.class);
+      assertThat(preview.get("usersCount").asInt()).isEqualTo(4);
+      assertThat(preview.get("membersCount").asInt()).isEqualTo(1);
+      assertThat(preview.get("withoutOrganizationCount").asInt()).isEqualTo(3);
+      assertThat(preview.get("protectedCount").asInt()).isEqualTo(3);
+      assertThat(preview.get("protectedCounts").get("ADMINISTRATOR").asInt()).isEqualTo(1);
+      assertThat(preview.get("protectedCounts").get("RECENT_LOGIN").asInt()).isEqualTo(1);
+      assertThat(preview.get("protectedCounts").get("NEW_ACCOUNT").asInt()).isEqualTo(1);
+      assertThat(preview.get("protectedCounts").get("WHITELISTED_EMAIL").asInt()).isZero();
+      assertThat(preview.get("protectedCounts").get("WHITELISTED_DOMAIN").asInt()).isZero();
+      assertThat(preview.get("protectedCounts").get("INCOMPLETE_DATA").asInt()).isZero();
+      assertThat(preview.get("candidatesCount").asInt()).isZero();
+      assertThat(preview.get("candidates")).isEmpty();
+
+      // a period shorter than the shortest allowed is raised
+      assertThat(get(cleanup.path("preview").queryParam("monthsOld", 1), JsonNode.class).get("months").asInt()).isEqualTo(9);
+      // a period that is not given is the default one
+      assertThat(get(cleanup.path("preview"), JsonNode.class).get("months").asInt()).isEqualTo(12);
+
+      assertThat(cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke().getStatusInfo()).isEqualTo(Response.Status.OK);
+      final AdminJob job = waitForJob(cleanup);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FINISHED);
+      assertThat(job.getUsersUpdated()).isEqualTo(1);
+      assertThat(job.getUserCandidates()).isZero();
+      assertThat(job.getUsersDeleted()).isZero();
+      assertThat(job.getFailed()).isZero();
+
+      // only the organization that does not exist is removed
+      assertThat(userDao.getUserById(member.getId()).getOrganizations()).containsExactly(organization1.getId());
+      assertThat(userDao.getUserById(recent.getId())).isNotNull();
+      assertThat(userDao.getUserById(fresh.getId())).isNotNull();
+      assertThat(userDao.getUserById(admin.getId())).isNotNull();
+   }
+
+   @Test
+   public void testUsersCleanupKeepsMembersOfTeams() throws InterruptedException {
+      userLoginDao.userLoggedIn(userDao.getUserByEmail(USER).getId());
+      // neither has an organization in the list nor is named in the permissions of an organization, only the team tells them apart
+      final User teammate = createOldUser("teammate");
+      final User loner = createOldUser("loner");
+      groupDao.setOrganization(organization1);
+      groupDao.createGroup(new Group("Cleanup team", List.of(teammate.getId())));
+
+      final WebTarget cleanup = client.target(adminUrl).path(USERS_CLEANUP_PATH);
+
+      final JsonNode preview = get(cleanup.path("preview").queryParam("monthsOld", 12), JsonNode.class);
+      assertThat(preview.get("usersCount").asInt()).isEqualTo(3);
+      assertThat(preview.get("membersCount").asInt()).isEqualTo(2);
+      assertThat(preview.get("protectedCounts").get("INCOMPLETE_DATA").asInt()).isZero();
+      assertThat(candidateIds(preview)).containsExactly(loner.getId());
+
+      assertThat(cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke().getStatusInfo()).isEqualTo(Response.Status.OK);
+      final AdminJob job = waitForJob(cleanup);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FINISHED);
+      assertThat(job.getMessage()).isNull();
+      assertThat(job.getUserCandidates()).isEqualTo(1);
+      assertThat(job.getUsersDeleted()).isEqualTo(1);
+      assertThat(job.getUsersSkipped()).isZero();
+      assertThat(job.getFailed()).isZero();
+
+      assertThat(userDao.getUserById(teammate.getId())).isNotNull();
+      assertThat(userDao.getUserById(loner.getId())).isNull();
+   }
+
+   @Test
+   public void testUsersCleanupRefusesImplausibleData() throws InterruptedException {
+      // nobody has a login record, although there are users
+      final User never = createOldUser("never");
+      final WebTarget cleanup = client.target(adminUrl).path(USERS_CLEANUP_PATH);
+
+      Response response = cleanup.path("preview").queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildGet().invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.BAD_REQUEST);
+      assertThat(response.readEntity(String.class)).contains("no login records");
+
+      // the job checks the same when it starts and deletes nobody
+      response = cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+      final AdminJob job = waitForJob(cleanup);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FAILED);
+      assertThat(job.getMessage()).contains("no login records");
+      assertThat(job.getUsersDeleted()).isZero();
+      assertThat(userDao.getUserById(never.getId())).isNotNull();
+   }
+
+   @Test
+   public void testUsersCleanupNeverRunsWithAnotherJob() {
+      final User never = createOldUser("never");
+      userLoginDao.userLoggedIn(userDao.getUserByEmail(USER).getId());
+      final WebTarget cleanup = client.target(adminUrl).path(USERS_CLEANUP_PATH);
+
+      final AdminJob orphans = runningJob(AdminJob.ORPHANS);
+      Response response = cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.BAD_REQUEST);
+      assertThat(response.readEntity(String.class)).isEqualTo("Another administration job is running.");
+      finishJob(orphans);
+
+      final AdminJob usersCleanup = runningJob(AdminJob.USERS_CLEANUP);
+      response = cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.BAD_REQUEST);
+      assertThat(response.readEntity(String.class)).isEqualTo("Another administration job is running.");
+      response = client.target(adminUrl).path("cleanup/organizations").queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.BAD_REQUEST);
+      response.close();
+      assertThat(get(cleanup, AdminJob.class).getState()).isEqualTo(AdminJob.State.RUNNING);
+      finishJob(usersCleanup);
+
+      assertThat(userDao.getUserById(never.getId())).isNotNull();
+   }
+
+   @Test
+   public void testUsersCleanupLeftovers() {
+      final String returningEmail = "returning-" + UUID.randomUUID() + "@example.com";
+      final String returningAuthId = "TEST:" + returningEmail;
+      final String heldEmailAuthId = "auth0|held-" + UUID.randomUUID();
+      final String freeAuthId = "auth0|free-" + UUID.randomUUID();
+      final User holder = createUser("holder");
+      final ZonedDateTime deletedAt = ZonedDateTime.now(ZoneOffset.UTC).minusDays(3).withNano(0);
+
+      userCleanupIdentityDao.upsert(new UserCleanupIdentity(returningAuthId, "5aedf1030b4e0ec3f46502a1", "old-" + returningEmail, UserCleanupIdentity.State.FAILED,
+            "Auth0 refused the request.", deletedAt, deletedAt.plusMinutes(1)));
+      userCleanupIdentityDao.upsert(new UserCleanupIdentity(heldEmailAuthId, "5aedf1030b4e0ec3f46502a2", " " + holder.getEmail().toUpperCase() + " ", UserCleanupIdentity.State.PENDING,
+            null, deletedAt.plusHours(1), deletedAt.plusHours(1)));
+      userCleanupIdentityDao.upsert(new UserCleanupIdentity(freeAuthId, "5aedf1030b4e0ec3f46502a3", "free-" + UUID.randomUUID() + "@example.com", UserCleanupIdentity.State.PENDING,
+            null, deletedAt.plusHours(2), deletedAt.plusHours(2)));
+
+      final WebTarget identities = client.target(adminUrl).path(USERS_CLEANUP_PATH).path("identities");
+
+      JsonNode leftovers = get(identities, JsonNode.class);
+      assertThat(authIds(leftovers)).containsExactly(returningAuthId, heldEmailAuthId, freeAuthId);
+
+      final JsonNode failed = leftover(leftovers, returningAuthId);
+      assertThat(failed.get("userId").asText()).isEqualTo("5aedf1030b4e0ec3f46502a1");
+      assertThat(failed.get("email").asText()).isEqualTo("old-" + returningEmail);
+      assertThat(failed.get("state").asText()).isEqualTo("FAILED");
+      assertThat(failed.get("error").asText()).isEqualTo("Auth0 refused the request.");
+      assertThat(failed.get("createdAt").asLong()).isEqualTo(deletedAt.toInstant().toEpochMilli());
+      assertThat(failed.get("updatedAt").asLong()).isEqualTo(deletedAt.plusMinutes(1).toInstant().toEpochMilli());
+      assertThat(failed.get("inUse").asBoolean()).isFalse();
+
+      // a user has the email again
+      final JsonNode heldEmail = leftover(leftovers, heldEmailAuthId);
+      assertThat(heldEmail.get("state").asText()).isEqualTo("NOT_ATTEMPTED");
+      assertThat(heldEmail.get("error").isNull()).isTrue();
+      assertThat(heldEmail.get("inUse").asBoolean()).isTrue();
+
+      assertThat(leftover(leftovers, freeAuthId).get("state").asText()).isEqualTo("NOT_ATTEMPTED");
+      assertThat(leftover(leftovers, freeAuthId).get("inUse").asBoolean()).isFalse();
+
+      // the person logs in again with the identity that was not deleted and gets a new account
+      final Response login = request(client.target(basePath()).path("users/current"), returningEmail).buildGet().invoke();
+      assertThat(login.getStatusInfo()).isEqualTo(Response.Status.OK);
+      login.close();
+      assertThat(userDao.getUserByEmail(returningEmail)).isNotNull();
+
+      leftovers = get(identities, JsonNode.class);
+      assertThat(leftover(leftovers, returningAuthId).get("inUse").asBoolean()).isTrue();
+      assertThat(leftover(leftovers, freeAuthId).get("inUse").asBoolean()).isFalse();
+
+      // the entries cannot be removed while the cleanup runs, and those that are not failed may be in progress
+      final AdminJob running = runningJob(AdminJob.USERS_CLEANUP);
+      leftovers = get(identities, JsonNode.class);
+      assertThat(leftover(leftovers, returningAuthId).get("state").asText()).isEqualTo("FAILED");
+      assertThat(leftover(leftovers, freeAuthId).get("state").asText()).isEqualTo("PENDING");
+
+      Response response = identities.queryParam("authId", freeAuthId).request(MediaType.APPLICATION_JSON).buildDelete().invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.BAD_REQUEST);
+      assertThat(response.readEntity(String.class)).contains("The user cleanup is running");
+      response = identities.path("all").request(MediaType.APPLICATION_JSON).buildDelete().invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.BAD_REQUEST);
+      assertThat(response.readEntity(String.class)).contains("The user cleanup is running");
+      assertThat(userCleanupIdentityDao.getAll()).hasSize(3);
+      finishJob(running);
+
+      // remove one
+      response = identities.request(MediaType.APPLICATION_JSON).buildDelete().invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.BAD_REQUEST);
+      response.close();
+      assertThat(userCleanupIdentityDao.getAll()).hasSize(3);
+
+      response = identities.queryParam("authId", freeAuthId).request(MediaType.APPLICATION_JSON).buildDelete().invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+      response.close();
+      assertThat(authIds(get(identities, JsonNode.class))).containsExactly(returningAuthId, heldEmailAuthId);
+
+      // remove all
+      response = identities.path("all").request(MediaType.APPLICATION_JSON).buildDelete().invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+      response.close();
+      assertThat(get(identities, JsonNode.class)).isEmpty();
+      assertThat(userCleanupIdentityDao.getAll()).isEmpty();
+   }
+
+   @Test
+   public void testDeletedUserRegistersAgain() throws InterruptedException {
+      final User admin = userDao.getUserByEmail(USER);
+      userLoginDao.userLoggedIn(admin.getId());
+
+      // the identity never called the API, so the first call after the cleanup is the one that creates the user
+      final User away = createOldUser("returning");
+      final String email = away.getEmail();
+      final String authId = "TEST:" + email;
+      away.setAuthIds(Set.of(authId));
+      userDao.updateUser(away.getId(), away);
+      assertThat(userDao.getUserByAuthId(authId).getId()).isEqualTo(away.getId());
+      assertThat(userLoginDao.getUsersLastLogins()).doesNotContainKey(away.getId());
+
+      final WebTarget cleanup = client.target(adminUrl).path(USERS_CLEANUP_PATH);
+      final Response response = cleanup.queryParam("monthsOld", 12).request(MediaType.APPLICATION_JSON).buildPost(Entity.json("")).invoke();
+      assertThat(response.getStatusInfo()).isEqualTo(Response.Status.OK);
+      response.close();
+
+      final AdminJob job = waitForJob(cleanup);
+      assertThat(job.getState()).isEqualTo(AdminJob.State.FINISHED);
+      assertThat(job.getMessage()).isNull();
+      assertThat(job.getUsersDeleted()).isEqualTo(1);
+      assertThat(job.getFailed()).isZero();
+      assertThat(userDao.getUserById(away.getId())).isNull();
+      assertThat(userDao.getUserByEmail(email)).isNull();
+      assertThat(userDao.getUserByAuthId(authId)).isNull();
+
+      // the person comes back with the same identity and the same email
+      final Response login = request(client.target(basePath()).path("users/current"), email).buildGet().invoke();
+      assertThat(login.getStatusInfo()).isEqualTo(Response.Status.OK);
+      final JsonNode current = login.readEntity(JsonNode.class);
+
+      final User registered = userDao.getUserByEmail(email);
+      assertThat(registered).isNotNull();
+      assertThat(registered.getId()).isNotEqualTo(away.getId());
+      assertThat(registered.getAuthIds()).containsExactly(authId);
+      assertThat(current.get("id").asText()).isEqualTo(registered.getId());
+      assertThat(current.get("email").asText()).isEqualTo(email);
+
+      // with a new demo organization
+      assertThat(registered.getOrganizations()).hasSize(1);
+      final Organization demo = organizationDao.getOrganizationById(registered.getOrganizations().iterator().next());
+      assertThat(demo.getId()).isNotIn(organization1.getId(), organization2.getId());
+      assertThat(userRoles(demo, registered)).isNotEmpty();
+      assertThat(userLoginDao.getUsersLastLogins()).containsKey(registered.getId());
+   }
+
+   @Test
+   public void testUsersCleanupIsOnlyForAdministrators() {
+      final String email = nonAdminEmail();
+      final String authId = "auth0|kept-" + UUID.randomUUID();
+      final ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
+      userCleanupIdentityDao.upsert(new UserCleanupIdentity(authId, "5aedf1030b4e0ec3f46502a1", "kept-" + UUID.randomUUID() + "@example.com", UserCleanupIdentity.State.FAILED, "refused", now, now));
+      final User never = createOldUser("never");
+      userLoginDao.userLoggedIn(userDao.getUserByEmail(USER).getId());
+      final WebTarget cleanup = client.target(adminUrl).path(USERS_CLEANUP_PATH);
+
+      final List<Invocation> invocations = new ArrayList<>();
+      invocations.add(request(cleanup, email).buildGet());
+      invocations.add(request(cleanup.queryParam("monthsOld", 12), email).buildPost(Entity.json("")));
+      invocations.add(request(cleanup.path("preview").queryParam("monthsOld", 12), email).buildGet());
+      invocations.add(request(cleanup.path("identities"), email).buildGet());
+      invocations.add(request(cleanup.path("identities").queryParam("authId", authId), email).buildDelete());
+      invocations.add(request(cleanup.path("identities").path("all"), email).buildDelete());
+
+      invocations.forEach(invocation -> {
+         final Response response = invocation.invoke();
+         assertThat(response.getStatusInfo()).isEqualTo(Response.Status.FORBIDDEN);
+         response.close();
+      });
+
+      // nothing has changed
+      assertThat(get(cleanup, AdminJob.class).getState()).isEqualTo(AdminJob.State.NONE);
+      assertThat(userCleanupIdentityDao.getAll()).extracting(UserCleanupIdentity::getAuthId).containsExactly(authId);
+      assertThat(userDao.getUserById(never.getId())).isNotNull();
    }
 
    @Test
@@ -515,6 +920,67 @@ public class AdminServiceIT extends ServiceIntegrationTestBase {
       }
 
       return storedUser;
+   }
+
+   /**
+    * A user whose account is older than any protection period and who never logged in. The user never called the API,
+    * a call would create a login record and a demo organization.
+    */
+   private User createOldUser(final String name, final String... organizationIds) {
+      final User user = new User(name + "-" + UUID.randomUUID() + "@example.com");
+      user.setId(new ObjectId(new Date(System.currentTimeMillis() - 1095 * DAY)).toHexString());
+      user.setName(name);
+      user.setOrganizations(Set.of(organizationIds));
+      return userDao.createUser(user);
+   }
+
+   // the login records can be stored only with the current time otherwise
+   private void createLogin(final User user, final long time) {
+      ((MongoDatabase) systemDataStorage.getDatabase()).getCollection("userLogins").insertOne(new Document("userId", user.getId()).append("date", new Date(time)));
+   }
+
+   private AdminJob runningJob(final String name) {
+      final AdminJob job = new AdminJob(name);
+      job.setState(AdminJob.State.RUNNING);
+      job.setStartedAt(System.currentTimeMillis());
+      adminJobStore.save(job);
+      return job;
+   }
+
+   private void finishJob(final AdminJob job) {
+      job.setState(AdminJob.State.FINISHED);
+      job.setFinishedAt(System.currentTimeMillis());
+      adminJobStore.save(job);
+   }
+
+   private List<String> candidateIds(final JsonNode preview) {
+      final List<String> ids = new ArrayList<>();
+      preview.get("candidates").forEach(candidate -> ids.add(candidate.get("id").asText()));
+      return ids;
+   }
+
+   private JsonNode candidate(final JsonNode preview, final String userId) {
+      for (final JsonNode candidate : preview.get("candidates")) {
+         if (candidate.get("id").asText().equals(userId)) {
+            return candidate;
+         }
+      }
+      throw new AssertionError("User " + userId + " is not among the candidates.");
+   }
+
+   private List<String> authIds(final JsonNode leftovers) {
+      final List<String> ids = new ArrayList<>();
+      leftovers.forEach(leftover -> ids.add(leftover.get("authId").asText()));
+      return ids;
+   }
+
+   private JsonNode leftover(final JsonNode leftovers, final String authId) {
+      for (final JsonNode leftover : leftovers) {
+         if (leftover.get("authId").asText().equals(authId)) {
+            return leftover;
+         }
+      }
+      throw new AssertionError("Identity " + authId + " is not listed.");
    }
 
    private Payment license(final long start, final long validUntil, final Payment.ServiceLevel serviceLevel, final int users) {

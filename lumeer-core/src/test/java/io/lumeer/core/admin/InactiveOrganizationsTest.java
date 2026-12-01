@@ -167,6 +167,52 @@ public class InactiveOrganizationsTest {
    }
 
    @Test
+   public void whitelistIgnoresCaseAndSurroundingSpaces() {
+      grant("reader", READ);
+      final OrganizationLoginsInfo info = info(List.of());
+
+      assertThat(InactiveOrganizations.isInactive(info, 12, List.of(" Acme.COM "), List.of())).isFalse();
+      assertThat(InactiveOrganizations.isInactive(info, 12, List.of(), List.of(" Reader@Acme.com"))).isFalse();
+
+      user("Shouting", now.minusMonths(20));
+      users.get("Shouting").setEmail(" SHOUTING@Example.COM ");
+      organization.setPermissions(new Permissions());
+      grant("Shouting", READ);
+      final OrganizationLoginsInfo shouting = info(List.of());
+
+      assertThat(InactiveOrganizations.isInactive(shouting, 12, List.of(), List.of())).isTrue();
+      assertThat(InactiveOrganizations.isInactive(shouting, 12, List.of("example.com"), List.of())).isFalse();
+      assertThat(InactiveOrganizations.isInactive(shouting, 12, List.of(), List.of("shouting@example.com"))).isFalse();
+   }
+
+   @Test
+   public void blankWhitelistEntriesProtectNobody() {
+      grant("reader", READ);
+      user("blank", now.minusMonths(20));
+      users.get("blank").setEmail(" ");
+      grant("blank", READ);
+      user("noDomain", now.minusMonths(20));
+      users.get("noDomain").setEmail("nodomain@");
+      grant("noDomain", READ);
+      final OrganizationLoginsInfo info = info(List.of());
+
+      assertThat(InactiveOrganizations.isInactive(info, 12, List.of(""), List.of(""))).isTrue();
+      assertThat(InactiveOrganizations.isInactive(info, 12, List.of(" ", ""), List.of("  "))).isTrue();
+      assertThat(InactiveOrganizations.isInactive(info, 12, null, null)).isTrue();
+   }
+
+   @Test
+   public void normalizesEmails() {
+      assertThat(InactiveOrganizations.normalizeEmail(" Some.One@Example.COM ")).isEqualTo("some.one@example.com");
+      assertThat(InactiveOrganizations.normalizeEmail(null)).isEmpty();
+      assertThat(InactiveOrganizations.normalizeEmails(List.of(" A@example.com", "a@EXAMPLE.com", "", "  "))).containsExactly("a@example.com");
+      assertThat(InactiveOrganizations.normalizeEmails(null)).isEmpty();
+      assertThat(InactiveOrganizations.emailDomain(" Some.One@Example.COM ")).isEqualTo("example.com");
+      assertThat(InactiveOrganizations.emailDomain("nodomain@")).isEmpty();
+      assertThat(InactiveOrganizations.emailDomain(null)).isEmpty();
+   }
+
+   @Test
    public void organizationsOfTemplatesAndSampleDataBelongToTheSystem() {
       final DefaultConfigurationProducer configuration = Mockito.mock(DefaultConfigurationProducer.class);
       Mockito.when(configuration.get(DefaultConfigurationProducer.TEMPLATE_ORG_EN)).thenReturn("5aedf1030b4e0ec3f46502d1");
@@ -185,33 +231,56 @@ public class InactiveOrganizationsTest {
    }
 
    @Test
-   public void paidLicenseThatHasNotEndedIsValid() {
+   public void paidLicenseProtectsWhateverItsValidity() {
       final Date today = new Date();
       final Date past = new Date(today.getTime() - 86_400_000L);
       final Date future = new Date(today.getTime() + 86_400_000L);
       final Date farFuture = new Date(today.getTime() + 30 * 86_400_000L);
+      final Date twoYearsAgo = new Date(today.getTime() - 730 * 86_400_000L);
+      final Date threeYearsAgo = new Date(today.getTime() - 1095 * 86_400_000L);
 
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(), today)).isFalse();
-      assertThat(InactiveOrganizations.hasValidLicense(null, today)).isFalse();
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)), today)).isTrue();
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.CORPORATE)), today)).isTrue();
-      // a license that only starts later protects as well
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(future, farFuture, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)), today)).isTrue();
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, past, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC),
-            license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)), today)).isTrue();
+      // a license that ended long ago
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(threeYearsAgo, twoYearsAgo, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)))).isTrue();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, past, Payment.PaymentState.PAID, Payment.ServiceLevel.CORPORATE)))).isTrue();
+      // a running one
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)))).isTrue();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.CORPORATE)))).isTrue();
+      // one that only starts later
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(future, farFuture, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)))).isTrue();
+      // one without dates
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(null, null, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)))).isTrue();
+      // one among payments that do not count
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.FREE),
+            license(past, future, Payment.PaymentState.CANCELED, Payment.ServiceLevel.BASIC),
+            license(threeYearsAgo, twoYearsAgo, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC)))).isTrue();
    }
 
    @Test
-   public void endedUnpaidAndFreeLicensesAreNotValid() {
+   public void paidLicenseCreatedByAdministratorProtects() {
+      final Date today = new Date();
+      final Date twoYearsAgo = new Date(today.getTime() - 730 * 86_400_000L);
+      final Date threeYearsAgo = new Date(today.getTime() - 1095 * 86_400_000L);
+      // the administrator creates the license directly as paid, without an amount and without a payment at the provider
+      final Payment created = new Payment(null, today, 0, null, threeYearsAgo, twoYearsAgo, Payment.PaymentState.PAID, Payment.ServiceLevel.BASIC, 10, "en", "EUR", null, null);
+
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(created))).isTrue();
+   }
+
+   @Test
+   public void freeUnpaidCanceledAndRefundedPaymentsDoNotProtect() {
       final Date today = new Date();
       final Date past = new Date(today.getTime() - 86_400_000L);
       final Date future = new Date(today.getTime() + 86_400_000L);
 
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, past, Payment.PaymentState.PAID, Payment.ServiceLevel.CORPORATE)), today)).isFalse();
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.FREE)), today)).isFalse();
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.CREATED, Payment.ServiceLevel.BASIC)), today)).isFalse();
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.CANCELED, Payment.ServiceLevel.BASIC)), today)).isFalse();
-      assertThat(InactiveOrganizations.hasValidLicense(List.of(license(past, future, Payment.PaymentState.REFUNDED, Payment.ServiceLevel.BASIC)), today)).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of())).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(null)).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.PAID, Payment.ServiceLevel.FREE)))).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.PAID, null)))).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.CREATED, Payment.ServiceLevel.BASIC)))).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.CANCELED, Payment.ServiceLevel.BASIC)))).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.REFUNDED, Payment.ServiceLevel.BASIC)))).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.TIMEOUTED, Payment.ServiceLevel.BASIC)))).isFalse();
+      assertThat(InactiveOrganizations.hadPaidLicense(List.of(license(past, future, Payment.PaymentState.AUTHORIZED, Payment.ServiceLevel.BASIC)))).isFalse();
    }
 
    private Payment license(final Date start, final Date validUntil, final Payment.PaymentState state, final Payment.ServiceLevel serviceLevel) {
