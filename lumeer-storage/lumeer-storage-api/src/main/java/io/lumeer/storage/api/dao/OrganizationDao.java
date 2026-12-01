@@ -40,6 +40,11 @@ public interface OrganizationDao {
 
    List<Organization> getOrganizationsByIds(java.util.Collection<String> ids);
 
+   /**
+    * @return ids of the organizations whose own permissions name the user, whatever the roles and whichever way the permissions are stored
+    */
+   Set<String> getOrganizationIdsWithUserPermission(String userId);
+
    void deleteOrganization(String organizationId);
 
    Organization updateOrganization(String organizationId, Organization organization);

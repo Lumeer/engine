@@ -74,6 +74,7 @@ import io.lumeer.storage.mongodb.codecs.providers.SelectionCodecProvider;
 import io.lumeer.storage.mongodb.codecs.providers.SequenceCodecProvider;
 import io.lumeer.storage.mongodb.codecs.providers.TemplateMetadataCodecProvider;
 import io.lumeer.storage.mongodb.codecs.providers.UserCodecProvider;
+import io.lumeer.storage.mongodb.codecs.providers.UserCleanupIdentityCodecProvider;
 import io.lumeer.storage.mongodb.codecs.providers.UserLoginEventCodecProvider;
 import io.lumeer.storage.mongodb.codecs.providers.UserNotificationCodecProvider;
 import io.lumeer.storage.mongodb.codecs.providers.ViewCodecProvider;
@@ -166,7 +167,7 @@ public class MongoDbStorage implements DataStorage {
          final CodecRegistry providersRegistry = CodecRegistries.fromProviders(
                new PermissionsCodecProvider(), new QueryCodecProvider(), new ViewCodecProvider(),
                new AttributeCodecProvider(), new LinkInstanceCodecProvider(), new LinkTypeCodecProvider(), new UserCodecProvider(),
-               new GroupCodecProvider(), new PaymentCodecProvider(), new CompanyContactCodedProvider(), new UserLoginEventCodecProvider(),
+               new GroupCodecProvider(), new PaymentCodecProvider(), new CompanyContactCodedProvider(), new UserLoginEventCodecProvider(), new UserCleanupIdentityCodecProvider(),
                new FeedbackCodecProvider(), new OrganizationCodecProvider(), new ProjectCodecProvider(), new CollectionCodecProvider(),
                new DocumentCodecProvider(), new QueryStemCodecProvider(), new AttributeFilterCodecProvider(), new UserNotificationCodecProvider(),
                new ConstraintCodecProvider(), new RuleCodecProvider(), new FunctionCodecProvider(), new FunctionRowCodecProvider(),

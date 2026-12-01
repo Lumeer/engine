@@ -30,9 +30,10 @@ import io.lumeer.api.util.PermissionUtils;
 import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
 
 import java.time.ZonedDateTime;
-import java.util.Date;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -101,14 +102,13 @@ public final class InactiveOrganizations {
    }
 
    /**
-    * Tells whether the organization has a paid license that has not ended yet, a running one or one that starts later.
-    * Such an organization is never inactive, whoever logs in to it.
+    * Tells whether the organization has or ever had a paid license, whenever it was valid. A license created
+    * by an administrator counts as well. Such an organization is never inactive, whoever logs in to it.
     */
-   public static boolean hasValidLicense(final List<Payment> payments, final Date now) {
+   public static boolean hadPaidLicense(final List<Payment> payments) {
       return payments != null && payments.stream().anyMatch(payment ->
-            payment.getState() == Payment.PaymentState.PAID
-                  && payment.getServiceLevel() != null && payment.getServiceLevel() != Payment.ServiceLevel.FREE
-                  && payment.getValidUntil() != null && !payment.getValidUntil().before(now));
+            payment != null && payment.getState() == Payment.PaymentState.PAID
+                  && payment.getServiceLevel() != null && payment.getServiceLevel() != Payment.ServiceLevel.FREE);
    }
 
    public static boolean isInactive(final OrganizationLoginsInfo info, final int months, final List<String> whitelistedDomains, final List<String> whitelistedEmails) {
@@ -123,12 +123,37 @@ public final class InactiveOrganizations {
    }
 
    public static boolean containsWhitelistedUsers(final OrganizationLoginsInfo info, final List<String> whitelistedDomains, final List<String> whitelistedEmails) {
-      return info.getUserEmails().stream().anyMatch(email -> {
-         if (whitelistedEmails.contains(email)) {
-            return true;
-         }
-         var emailDomain = email.substring(email.indexOf("@") + 1);
-         return !emailDomain.isEmpty() && whitelistedDomains.contains(emailDomain);
-      });
+      final Set<String> emails = normalizeEmails(whitelistedEmails);
+      final Set<String> domains = normalizeEmails(whitelistedDomains);
+      return info.getUserEmails().stream().anyMatch(email -> emails.contains(normalizeEmail(email)) || domains.contains(emailDomain(email)));
+   }
+
+   /**
+    * Emails are compared without the surrounding spaces and without regard to the case of letters.
+    *
+    * @return the email in the form used for comparison, an empty string when there is none
+    */
+   public static String normalizeEmail(final String email) {
+      return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+   }
+
+   /**
+    * Prepares configured emails or domains for comparison.
+    *
+    * @return the entries in the form used for comparison, without the empty ones
+    */
+   public static Set<String> normalizeEmails(final Collection<String> emails) {
+      if (emails == null) {
+         return Set.of();
+      }
+      return emails.stream().map(InactiveOrganizations::normalizeEmail).filter(email -> !email.isEmpty()).collect(Collectors.toSet());
+   }
+
+   /**
+    * @return the domain of the email in the form used for comparison, an empty string when there is none
+    */
+   public static String emailDomain(final String email) {
+      final String normalized = normalizeEmail(email);
+      return normalized.substring(normalized.indexOf("@") + 1).trim();
    }
 }

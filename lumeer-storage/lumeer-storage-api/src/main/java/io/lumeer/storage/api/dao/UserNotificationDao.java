@@ -20,6 +20,7 @@ package io.lumeer.storage.api.dao;
 
 import io.lumeer.api.model.UserNotification;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,6 +38,13 @@ public interface UserNotificationDao {
    void removeNotifications(final String searchField, final String searchId, final Set<String> users);
 
    void deleteNotification(final UserNotification notification);
+
+   /**
+    * Deletes the notifications of the user that were created before the given instant, without firing any event.
+    *
+    * @return the number of deleted notifications.
+    */
+   long removeUserNotifications(final String userId, final Instant before);
 
    List<UserNotification> createNotificationsBatch(final List<UserNotification> notifications);
 

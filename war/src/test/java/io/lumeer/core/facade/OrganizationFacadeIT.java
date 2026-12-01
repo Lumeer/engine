@@ -242,6 +242,22 @@ public class OrganizationFacadeIT extends IntegrationTestBase {
    }
 
    @Test
+   public void testDeleteOrganizationRemovesItFromUsers() {
+      final String organizationId = createOrganization(CODE1);
+      final String organizationId2 = createOrganization(CODE2);
+      user.setOrganizations(Set.of(organizationId, organizationId2));
+      user = userDao.updateUser(user.getId(), user);
+      strangerUser.setOrganizations(Set.of(organizationId));
+      strangerUser = userDao.updateUser(strangerUser.getId(), strangerUser);
+
+      organizationFacade.deleteOrganization(organizationId);
+
+      assertThat(userDao.getUserById(user.getId()).getOrganizations()).containsOnly(organizationId2);
+      assertThat(userDao.getUserById(strangerUser.getId()).getOrganizations()).isEmpty();
+      assertThat(userDao.getAllUsers(organizationId)).isEmpty();
+   }
+
+   @Test
    public void testCreateOrganization() {
       Organization organization = new Organization(CODE1, NAME, ICON, COLOR, null, null, null);
 

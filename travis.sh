@@ -46,7 +46,8 @@ export LUMEER_DEFAULTS=defaults-ci.properties
 export SKIP_SECURITY=true
 
 PASSED=false
-mvn -Ptests install -B -Dlumeer.db.embed.skip=true
+# the log of downloads alone takes a large part of the maximum length of the build log
+mvn -Ptests install -B -ntp -Dlumeer.db.embed.skip=true
 #mvn -P-default install -Dlumeer.db.host=ds119508.mlab.com -Dlumeer.db.port=19508 -Dlumeer.db.name=lumeer-ci
 #mvn -l $BUILD_OUTPUT -P-default install -Dlumeer.db.host=ds119508.mlab.com -Dlumeer.db.port=19508 -Dlumeer.db.name=lumeer-ci
 if [[ $? -eq 0 ]]; then

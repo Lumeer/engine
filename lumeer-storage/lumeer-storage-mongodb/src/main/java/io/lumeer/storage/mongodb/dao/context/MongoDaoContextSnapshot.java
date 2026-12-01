@@ -44,6 +44,7 @@ import io.lumeer.storage.api.dao.ResourceCommentDao;
 import io.lumeer.storage.api.dao.ResourceVariableDao;
 import io.lumeer.storage.api.dao.SelectionListDao;
 import io.lumeer.storage.api.dao.SequenceDao;
+import io.lumeer.storage.api.dao.UserCleanupIdentityDao;
 import io.lumeer.storage.api.dao.UserDao;
 import io.lumeer.storage.api.dao.UserLoginDao;
 import io.lumeer.storage.api.dao.UserNotificationDao;
@@ -76,6 +77,7 @@ import io.lumeer.storage.mongodb.dao.system.MongoFileAttachmentDao;
 import io.lumeer.storage.mongodb.dao.system.MongoGroupDao;
 import io.lumeer.storage.mongodb.dao.system.MongoOrganizationDao;
 import io.lumeer.storage.mongodb.dao.system.MongoSystemScopedDao;
+import io.lumeer.storage.mongodb.dao.system.MongoUserCleanupIdentityDao;
 import io.lumeer.storage.mongodb.dao.system.MongoUserDao;
 import io.lumeer.storage.mongodb.dao.system.MongoUserLoginDao;
 import io.lumeer.storage.mongodb.dao.system.MongoUserNotificationDao;
@@ -111,6 +113,7 @@ public class MongoDaoContextSnapshot implements DaoContextSnapshot {
    private final LinkTypeDao linkTypeDao;
    private final PaymentDao paymentDao;
    private final UserDao userDao;
+   private final UserCleanupIdentityDao userCleanupIdentityDao;
    private final UserLoginDao userLoginDao;
    private final UserNotificationDao userNotificationDao;
    private final ViewDao viewDao;
@@ -146,6 +149,7 @@ public class MongoDaoContextSnapshot implements DaoContextSnapshot {
       this.linkTypeDao = originalDao.linkTypeDao;
       this.paymentDao = originalDao.paymentDao;
       this.userDao = originalDao.userDao;
+      this.userCleanupIdentityDao = originalDao.userCleanupIdentityDao;
       this.userLoginDao = originalDao.userLoginDao;
       this.userNotificationDao = originalDao.userNotificationDao;
       this.viewDao = originalDao.viewDao;
@@ -192,6 +196,7 @@ public class MongoDaoContextSnapshot implements DaoContextSnapshot {
       this.linkTypeDao = initProjectScopedDao(new MongoLinkTypeDao());
       this.paymentDao = initOrganizationScopedDao(new MongoPaymentDao());
       this.userDao = initSystemScopedDao(new MongoUserDao());
+      this.userCleanupIdentityDao = initSystemScopedDao(new MongoUserCleanupIdentityDao());
       this.userLoginDao = initSystemScopedDao(new MongoUserLoginDao());
       this.userNotificationDao = initSystemScopedDao(new MongoUserNotificationDao());
       this.viewDao = initProjectScopedDao(new MongoViewDao());
@@ -314,6 +319,11 @@ public class MongoDaoContextSnapshot implements DaoContextSnapshot {
    @Override
    public UserDao getUserDao() {
       return userDao;
+   }
+
+   @Override
+   public UserCleanupIdentityDao getUserCleanupIdentityDao() {
+      return userCleanupIdentityDao;
    }
 
    @Override

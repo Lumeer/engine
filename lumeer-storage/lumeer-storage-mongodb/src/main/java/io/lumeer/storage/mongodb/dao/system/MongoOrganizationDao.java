@@ -31,12 +31,15 @@ import io.lumeer.storage.api.exception.ResourceNotFoundException;
 import io.lumeer.storage.api.exception.StorageException;
 import io.lumeer.storage.api.query.DatabaseQuery;
 import io.lumeer.storage.mongodb.codecs.OrganizationCodec;
+import io.lumeer.storage.mongodb.codecs.PermissionCodec;
+import io.lumeer.storage.mongodb.codecs.PermissionsCodec;
 import io.lumeer.storage.mongodb.util.MongoFilters;
 
 import com.mongodb.MongoException;
 import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoCursor;
+import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.Indexes;
@@ -46,6 +49,7 @@ import org.bson.Document;
 import org.bson.conversions.Bson;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -142,6 +146,21 @@ public class MongoOrganizationDao extends MongoSystemScopedDao implements Organi
    @Override
    public List<Organization> getOrganizationsByIds(java.util.Collection<String> ids) {
       return databaseCollection().find(idsFilter(ids)).into(new ArrayList<>());
+   }
+
+   @Override
+   public Set<String> getOrganizationIdsWithUserPermission(final String userId) {
+      // a missing id would match every organization that does not have the field
+      if (userId == null || userId.isBlank()) {
+         return new HashSet<>();
+      }
+      // the permissions are stored under one of the two keys, see ResourceCodec
+      final Bson filter = Filters.or(
+            Filters.eq(OrganizationCodec.ROLES + "." + PermissionsCodec.USER_ROLES + "." + PermissionCodec.ID, userId),
+            Filters.eq(OrganizationCodec.PERMISSIONS + "." + PermissionsCodec.USER_ROLES + "." + PermissionCodec.ID, userId));
+      return database.getCollection(databaseCollectionName()).find(filter).projection(Projections.include(OrganizationCodec.ID))
+                     .map(document -> document.getObjectId(OrganizationCodec.ID).toHexString())
+                     .into(new HashSet<>());
    }
 
    private static Bson organizationsSearchFilter(final DatabaseQuery query) {

@@ -50,6 +50,15 @@ public class AdminJobStore {
    private static final String ORPHANS = "orphans";
    private static final String ORPHANS_REMOVED = "orphansRemoved";
    private static final String FAILED = "failed";
+   private static final String USERS_UPDATED = "usersUpdated";
+   private static final String USER_CANDIDATES = "userCandidates";
+   private static final String USERS_DELETED = "usersDeleted";
+   private static final String USERS_SKIPPED = "usersSkipped";
+   private static final String USERS_RETURNED = "usersReturned";
+   private static final String IDENTITIES_REMOVED = "identitiesRemoved";
+   private static final String IDENTITIES_FAILED = "identitiesFailed";
+   private static final String IDENTITIES_SKIPPED = "identitiesSkipped";
+   private static final String USERS_WITHOUT_IDENTITY = "usersWithoutIdentity";
    private static final String ORPHAN_KINDS = "orphanKinds";
    private static final String STARTED_AT = "startedAt";
    private static final String UPDATED_AT = "updatedAt";
@@ -92,6 +101,15 @@ public class AdminJobStore {
             .append(ORPHANS, job.getOrphans())
             .append(ORPHANS_REMOVED, job.getOrphansRemoved())
             .append(FAILED, job.getFailed())
+            .append(USERS_UPDATED, job.getUsersUpdated())
+            .append(USER_CANDIDATES, job.getUserCandidates())
+            .append(USERS_DELETED, job.getUsersDeleted())
+            .append(USERS_SKIPPED, job.getUsersSkipped())
+            .append(USERS_RETURNED, job.getUsersReturned())
+            .append(IDENTITIES_REMOVED, job.getIdentitiesRemoved())
+            .append(IDENTITIES_FAILED, job.getIdentitiesFailed())
+            .append(IDENTITIES_SKIPPED, job.getIdentitiesSkipped())
+            .append(USERS_WITHOUT_IDENTITY, job.getUsersWithoutIdentity())
             .append(ORPHAN_KINDS, new DataDocument(new LinkedHashMap<>(job.getOrphanKinds())))
             .append(STARTED_AT, job.getStartedAt())
             .append(UPDATED_AT, job.getUpdatedAt())
@@ -110,6 +128,15 @@ public class AdminJobStore {
       job.setOrphans(document.getInteger(ORPHANS, 0));
       job.setOrphansRemoved(document.getInteger(ORPHANS_REMOVED, 0));
       job.setFailed(document.getInteger(FAILED, 0));
+      job.setUsersUpdated(document.getInteger(USERS_UPDATED, 0));
+      job.setUserCandidates(document.getInteger(USER_CANDIDATES, 0));
+      job.setUsersDeleted(document.getInteger(USERS_DELETED, 0));
+      job.setUsersSkipped(document.getInteger(USERS_SKIPPED, 0));
+      job.setUsersReturned(document.getInteger(USERS_RETURNED, 0));
+      job.setIdentitiesRemoved(document.getInteger(IDENTITIES_REMOVED, 0));
+      job.setIdentitiesFailed(document.getInteger(IDENTITIES_FAILED, 0));
+      job.setIdentitiesSkipped(document.getInteger(IDENTITIES_SKIPPED, 0));
+      job.setUsersWithoutIdentity(document.getInteger(USERS_WITHOUT_IDENTITY, 0));
       final Map<String, Integer> orphanKinds = new LinkedHashMap<>();
       final Object kinds = document.get(ORPHAN_KINDS);
       if (kinds instanceof Map<?, ?> map) {
