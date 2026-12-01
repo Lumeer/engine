@@ -103,6 +103,9 @@ public class DefaultConfigurationProducer implements Serializable {
    // HMAC key for short-term signed URLs, must be the same on all nodes
    public static final String SIGNING_SECRET = "signing_secret";
 
+   // enables deleting Auth0 identities by the user cleanup, off unless set to true, meant for production only
+   public static final String USER_CLEANUP_AUTH0_DELETE = "user_cleanup_auth0_delete";
+
    public DefaultConfigurationProducer() {
       synchronized (this) {
          if (defaultConfiguration == null) {

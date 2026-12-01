@@ -60,6 +60,12 @@ import jakarta.servlet.http.HttpServletResponse;
 @WebFilter(urlPatterns = "/*")
 public class Auth0Filter implements Filter {
 
+   /** the environment variable that switches the authentication off when set, used by tests */
+   public static final String SKIP_SECURITY = "SKIP_SECURITY";
+   public static final String DOMAIN_PARAMETER = "com.auth0.domain";
+   public static final String BACKEND_CLIENT_ID_PARAMETER = "com.auth0.backend.clientId";
+   public static final String BACKEND_CLIENT_SECRET_PARAMETER = "com.auth0.backend.clientSecret";
+
    private static final long TOKEN_REFRESH_PERIOD = 10L * 60 * 1000; // 10 minutes
    private static final String UNVERIFIED_EMAIL_MESSAGE = "Verify your email before signing in.";
    private static final long UNVERIFIED_TOKEN_REFRESH_PERIOD = 10L * 1000; // 10 minutes
@@ -113,14 +119,14 @@ public class Auth0Filter implements Filter {
 
    private AtomicLong lastCheck = new AtomicLong(System.currentTimeMillis());
 
-   private boolean skipSecurity = System.getenv("SKIP_SECURITY") != null;
+   private boolean skipSecurity = System.getenv(SKIP_SECURITY) != null;
 
    @Override
    public void init(final FilterConfig filterConfig) {
       this.filterConfig = filterConfig;
 
       if (!skipSecurity) {
-         domain = filterConfig.getServletContext().getInitParameter("com.auth0.domain");
+         domain = filterConfig.getServletContext().getInitParameter(DOMAIN_PARAMETER);
          clientId = filterConfig.getServletContext().getInitParameter("com.auth0.clientId");
          clientSecret = filterConfig.getServletContext().getInitParameter("com.auth0.clientSecret");
          verifier = AuthenticationControllerProvider.getVerifier(domain);
@@ -131,8 +137,8 @@ public class Auth0Filter implements Filter {
       userAuth0Utils.setDomain(domain);
       userAuth0Utils.setClientId(clientId);
       userAuth0Utils.setClientSecret(clientSecret);
-      userAuth0Utils.setBackendClientId(filterConfig.getServletContext().getInitParameter("com.auth0.backend.clientId"));
-      userAuth0Utils.setBackendClientSecret(filterConfig.getServletContext().getInitParameter("com.auth0.backend.clientSecret"));
+      userAuth0Utils.setBackendClientId(filterConfig.getServletContext().getInitParameter(BACKEND_CLIENT_ID_PARAMETER));
+      userAuth0Utils.setBackendClientSecret(filterConfig.getServletContext().getInitParameter(BACKEND_CLIENT_SECRET_PARAMETER));
       userAuth0Utils.setRedirectUri(filterConfig.getServletContext().getInitParameter("com.auth0.redirectUri"));
       userAuth0Utils.setAudience(filterConfig.getServletContext().getInitParameter("com.auth0.audience"));
 
