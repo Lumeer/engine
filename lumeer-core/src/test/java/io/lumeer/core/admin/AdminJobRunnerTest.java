@@ -33,6 +33,8 @@ import io.lumeer.storage.api.dao.UserDao;
 import io.lumeer.storage.api.dao.UserLoginDao;
 import io.lumeer.storage.api.dao.context.DaoContextSnapshot;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -42,8 +44,25 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class AdminJobRunnerTest {
+
+   // the tests of failures would fill the build log with stack traces
+   private static final Logger TESTED_LOG = Logger.getLogger(AdminJobRunner.class.getName());
+   private static Level testedLogLevel;
+
+   @BeforeAll
+   public static void silenceLog() {
+      testedLogLevel = TESTED_LOG.getLevel();
+      TESTED_LOG.setLevel(Level.OFF);
+   }
+
+   @AfterAll
+   public static void restoreLog() {
+      TESTED_LOG.setLevel(testedLogLevel);
+   }
 
    private static final String ORGANIZATION1 = "5aedf1030b4e0ec3f46502d1";
    private static final String ORGANIZATION2 = "5aedf1030b4e0ec3f46502d2";

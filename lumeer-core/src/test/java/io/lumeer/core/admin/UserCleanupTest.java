@@ -54,6 +54,8 @@ import io.lumeer.storage.api.dao.UserLoginDao;
 import io.lumeer.storage.api.dao.UserNotificationDao;
 
 import org.bson.types.ObjectId;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -73,8 +75,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class UserCleanupTest {
+
+   // the tests of failures would fill the build log with stack traces
+   private static final Logger TESTED_LOG = Logger.getLogger(UserCleanup.class.getName());
+   private static Level testedLogLevel;
+
+   @BeforeAll
+   public static void silenceLog() {
+      testedLogLevel = TESTED_LOG.getLevel();
+      TESTED_LOG.setLevel(Level.OFF);
+   }
+
+   @AfterAll
+   public static void restoreLog() {
+      TESTED_LOG.setLevel(testedLogLevel);
+   }
 
    private static final String EXISTING_ORGANIZATION = "5aedf1030b4e0ec3f46502d1";
    private static final String DELETED_ORGANIZATION = "5aedf1030b4e0ec3f46502d2";
