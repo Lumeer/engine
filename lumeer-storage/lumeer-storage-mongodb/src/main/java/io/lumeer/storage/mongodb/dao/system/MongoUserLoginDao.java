@@ -31,9 +31,11 @@ import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.Sorts;
 import org.bson.Document;
 
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -81,6 +83,14 @@ public class MongoUserLoginDao extends MongoSystemScopedDao implements UserLogin
             e -> e.getString(UserLoginEventCodec.ID),
             e -> ZonedDateTime.ofInstant(e.getDate("aggregatedDate").toInstant(), ZoneOffset.UTC)
       ));
+   }
+
+   @Override
+   public long deleteUserLogins(final String userId, final Instant before) {
+      return databaseCollection().deleteMany(Filters.and(
+            Filters.eq(UserLoginEventCodec.USER_ID, userId),
+            Filters.lt(UserLoginEventCodec.DATE, Date.from(before))
+      )).getDeletedCount();
    }
 
    @Override

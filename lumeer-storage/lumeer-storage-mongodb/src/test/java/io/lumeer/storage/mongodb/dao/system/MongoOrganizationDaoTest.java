@@ -34,12 +34,14 @@ import io.lumeer.storage.mongodb.MongoDbTestBase;
 import io.lumeer.storage.mongodb.util.MongoFilters;
 
 import org.assertj.core.api.SoftAssertions;
+import org.bson.Document;
 import org.bson.types.ObjectId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 public class MongoOrganizationDaoTest extends MongoDbTestBase {
 
@@ -192,6 +194,50 @@ public class MongoOrganizationDaoTest extends MongoDbTestBase {
       DatabaseQuery query = DatabaseQuery.createBuilder(USER2).groups(Collections.singleton(GROUP)).build();
       List<Organization> organizations = organizationDao.getOrganizations(query);
       assertThat(organizations).extracting(Organization::getCode).containsOnly(CODE1, CODE2);
+   }
+
+   @Test
+   public void testGetOrganizationIdsWithUserPermission() {
+      Organization organization = prepareOrganization(CODE1);
+      organization.setPermissions(new Permissions(Set.of(new Permission(USER, Organization.ROLES), new Permission(USER2, Collections.emptySet())), Set.of()));
+      String id = organizationDao.createOrganization(organization).getId();
+      // the same name is a group here, not a user
+      Organization other = prepareOrganization(CODE2);
+      other.setPermissions(new Permissions());
+      other.getPermissions().updateGroupPermissions(new Permission(USER2, Collections.singleton(new Role(RoleType.Read))));
+      organizationDao.createOrganization(other);
+
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission(USER)).containsExactly(id);
+      // no role at all is enough
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission(USER2)).containsExactly(id);
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission(GROUP)).isEmpty();
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission("nobody")).isEmpty();
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission(null)).isEmpty();
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission("")).isEmpty();
+   }
+
+   @Test
+   public void testGetOrganizationIdsWithUserPermissionLegacy() {
+      ObjectId legacyId = new ObjectId();
+      ObjectId otherId = new ObjectId();
+      database.getCollection(organizationDao.databaseCollectionName()).insertOne(new Document("_id", legacyId)
+            .append("code", CODE1)
+            .append("permissions", new Document("users", List.of(
+                  new Document("id", USER).append("roles", List.of("MANAGE")),
+                  new Document("id", USER2).append("roles", List.of())))
+                  .append("groups", List.of(new Document("id", GROUP).append("roles", List.of("READ"))))));
+      database.getCollection(organizationDao.databaseCollectionName()).insertOne(new Document("_id", otherId)
+            .append("code", CODE2)
+            .append("permissions", new Document("users", List.of()).append("groups", List.of())));
+
+      // the legacy form is what the organization is read from
+      assertThat(organizationDao.getOrganizationById(legacyId.toHexString()).getPermissions().getUserPermissions())
+            .extracting(Permission::getId).containsExactlyInAnyOrder(USER, USER2);
+
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission(USER)).containsExactly(legacyId.toHexString());
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission(USER2)).containsExactly(legacyId.toHexString());
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission(GROUP)).isEmpty();
+      assertThat(organizationDao.getOrganizationIdsWithUserPermission("nobody")).isEmpty();
    }
 
    @Test

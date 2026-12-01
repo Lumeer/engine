@@ -43,6 +43,7 @@ import io.lumeer.storage.api.dao.ResourceCommentDao;
 import io.lumeer.storage.api.dao.ResourceVariableDao;
 import io.lumeer.storage.api.dao.SelectionListDao;
 import io.lumeer.storage.api.dao.SequenceDao;
+import io.lumeer.storage.api.dao.UserCleanupIdentityDao;
 import io.lumeer.storage.api.dao.UserDao;
 import io.lumeer.storage.api.dao.UserLoginDao;
 import io.lumeer.storage.api.dao.UserNotificationDao;
@@ -96,6 +97,8 @@ public interface DaoContextSnapshot {
    PaymentDao getPaymentDao();
 
    UserDao getUserDao();
+
+   UserCleanupIdentityDao getUserCleanupIdentityDao();
 
    UserLoginDao getUserLoginDao();
 

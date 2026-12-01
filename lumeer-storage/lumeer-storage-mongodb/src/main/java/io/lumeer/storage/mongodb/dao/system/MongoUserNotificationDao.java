@@ -43,7 +43,9 @@ import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.bson.types.ObjectId;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -142,6 +144,14 @@ public class MongoUserNotificationDao extends MongoSystemScopedDao implements Us
       if (removeUserNotificationEvent != null) {
          removeUserNotificationEvent.fire(new RemoveUserNotification(userNotification));
       }
+   }
+
+   @Override
+   public long removeUserNotifications(final String userId, final Instant before) {
+      return databaseCollection().deleteMany(Filters.and(
+            Filters.eq(UserNotificationCodec.USER_ID, userId),
+            Filters.lt(UserNotificationCodec.CREATED_AT, Date.from(before))
+      )).getDeletedCount();
    }
 
    @Override

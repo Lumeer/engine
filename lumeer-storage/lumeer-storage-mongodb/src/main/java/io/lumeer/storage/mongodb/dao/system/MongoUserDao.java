@@ -33,16 +33,21 @@ import com.mongodb.client.model.FindOneAndReplaceOptions;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.ReturnDocument;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.DeleteResult;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import org.bson.types.ObjectId;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -51,6 +56,9 @@ import jakarta.enterprise.context.ApplicationScoped;
 public class MongoUserDao extends MongoSystemScopedDao implements UserDao {
 
    private static final String COLLECTION_NAME = "users";
+
+   private static final String GROUP_ORGANIZATION_ID = "organizationId";
+   private static final String LEGACY_AUTH_ID = "authId";
 
    @PostConstruct
    public void checkRepository() {
@@ -65,6 +73,8 @@ public class MongoUserDao extends MongoSystemScopedDao implements UserDao {
       MongoCollection<Document> userCollection = database.getCollection(databaseCollectionName());
       userCollection.createIndex(Indexes.ascending(UserCodec.EMAIL), new IndexOptions().unique(true));
       userCollection.createIndex(Indexes.ascending(UserCodec.REFERRAL), new IndexOptions().unique(false));
+      userCollection.createIndex(Indexes.ascending(UserCodec.AUTH_IDS), new IndexOptions().unique(false));
+      userCollection.createIndex(Indexes.ascending(LEGACY_AUTH_ID), new IndexOptions().unique(false));
    }
 
    public void deleteUsersRepository() {
@@ -177,10 +187,122 @@ public class MongoUserDao extends MongoSystemScopedDao implements UserDao {
       return databaseCollection().countDocuments(organizationIdFilter(organizationId));
    }
 
+   @Override
+   public void removeOrganization(final String organizationId) {
+      try {
+         rawCollection().updateMany(Filters.eq(UserCodec.ORGANIZATIONS, organizationId), Updates.pull(UserCodec.ORGANIZATIONS, organizationId));
+         rawCollection().updateMany(
+               Filters.elemMatch(UserCodec.ALL_GROUPS, Filters.eq(GROUP_ORGANIZATION_ID, organizationId)),
+               Updates.pull(UserCodec.ALL_GROUPS, new Document(GROUP_ORGANIZATION_ID, organizationId)));
+      } catch (MongoException ex) {
+         throw new StorageException("Cannot remove organization '" + organizationId + "' from users.", ex);
+      }
+   }
+
+   @Override
+   public long removeOrganizationsAndConvertLegacy(final Set<String> organizationIds) {
+      final List<String> ids = organizationIds.stream().filter(id -> id != null).collect(Collectors.toList());
+      try {
+         // the legacy users are read with the organizations of their groups only, whatever their organizations list holds
+         final Document groups = new Document("$cond", Arrays.asList(new Document("$isArray", "$" + UserCodec.ALL_GROUPS), "$" + UserCodec.ALL_GROUPS, List.of()));
+         final Document groupIds = new Document("$map", new Document("input", groups).append("as", "group").append("in", "$$group." + GROUP_ORGANIZATION_ID));
+         final Document stringIds = new Document("$filter", new Document("input", groupIds).append("as", "id")
+                                                                                             .append("cond", new Document("$eq", Arrays.asList(new Document("$type", "$$id"), "string"))));
+         final Document keptIds = new Document("$setDifference", Arrays.asList(stringIds, new Document("$literal", ids)));
+         long modified = rawCollection().updateMany(
+               Filters.exists(UserCodec.ALL_GROUPS),
+               List.of(new Document("$set", new Document(UserCodec.ORGANIZATIONS, keptIds)), new Document("$unset", UserCodec.ALL_GROUPS))
+         ).getModifiedCount();
+
+         if (!ids.isEmpty()) {
+            modified += rawCollection().updateMany(
+                  Filters.and(Filters.in(UserCodec.ORGANIZATIONS, ids), Filters.exists(UserCodec.ALL_GROUPS, false)),
+                  Updates.pullAll(UserCodec.ORGANIZATIONS, ids)
+            ).getModifiedCount();
+         }
+         return modified;
+      } catch (MongoException ex) {
+         throw new StorageException("Cannot remove organizations from users.", ex);
+      }
+   }
+
+   @Override
+   public Set<String> getReferencedOrganizationIds() {
+      final Set<String> organizationIds = new HashSet<>();
+      rawCollection().find().projection(Projections.include(UserCodec.ORGANIZATIONS, UserCodec.ALL_GROUPS)).forEach(document -> {
+         final boolean legacy = document.containsKey(UserCodec.ALL_GROUPS);
+         final Object values = document.get(legacy ? UserCodec.ALL_GROUPS : UserCodec.ORGANIZATIONS);
+         if (values instanceof List) {
+            ((List<?>) values).stream()
+                              .map(value -> legacy && value instanceof Document ? ((Document) value).get(GROUP_ORGANIZATION_ID) : value)
+                              .filter(value -> value instanceof String)
+                              .forEach(value -> organizationIds.add((String) value));
+         }
+      });
+      return organizationIds;
+   }
+
+   @Override
+   public boolean deleteUserWithoutOrganizations(final String userId) {
+      if (userId == null || !ObjectId.isValid(userId)) {
+         return false;
+      }
+      // equality with null matches a missing field, and also a list holding a null, which the missing first element rules out
+      final Bson noOrganizations = Filters.and(
+            Filters.exists(UserCodec.ORGANIZATIONS + ".0", false),
+            Filters.or(Filters.eq(UserCodec.ORGANIZATIONS, null), Filters.size(UserCodec.ORGANIZATIONS, 0)));
+      final Bson filter = Filters.and(idFilter(userId), Filters.exists(UserCodec.ALL_GROUPS, false), noOrganizations);
+      try {
+         return rawCollection().deleteOne(filter).getDeletedCount() == 1;
+      } catch (MongoException ex) {
+         throw new StorageException("Cannot delete user '" + userId + "'.", ex);
+      }
+   }
+
+   @Override
+   public boolean existsUserWithAuthId(final String authId) {
+      if (authId == null || authId.isBlank()) {
+         return false;
+      }
+      return exists(Filters.or(Filters.eq(UserCodec.AUTH_IDS, authId), Filters.eq(LEGACY_AUTH_ID, authId)));
+   }
+
+   @Override
+   public boolean existsUserWithEmail(final String normalizedEmail) {
+      if (normalizedEmail == null || normalizedEmail.isBlank()) {
+         return false;
+      }
+      return exists(Filters.regex(UserCodec.EMAIL, "^" + Pattern.quote(normalizedEmail) + "$", "i"));
+   }
+
+   private boolean exists(final Bson filter) {
+      return rawCollection().find(filter).projection(Projections.include(UserCodec.ID)).first() != null;
+   }
+
+   @Override
+   public Set<String> getUserAuthIds(final String userId) {
+      final Set<String> authIds = new HashSet<>();
+      if (userId == null || !ObjectId.isValid(userId)) {
+         return authIds;
+      }
+      final Document document = rawCollection().find(idFilter(userId)).projection(Projections.include(UserCodec.AUTH_IDS, LEGACY_AUTH_ID)).first();
+      if (document != null) {
+         final List<Object> values = new ArrayList<>();
+         if (document.get(UserCodec.AUTH_IDS) instanceof List) {
+            values.addAll((List<?>) document.get(UserCodec.AUTH_IDS));
+         }
+         values.add(document.get(LEGACY_AUTH_ID));
+         values.stream()
+               .filter(value -> value instanceof String && !((String) value).isBlank())
+               .forEach(value -> authIds.add((String) value));
+      }
+      return authIds;
+   }
+
    private Bson organizationIdFilter(final String organizationId) {
       return Filters.or(
             Filters.in(UserCodec.ORGANIZATIONS, organizationId),
-            Filters.elemMatch(UserCodec.ALL_GROUPS, Filters.eq("organizationId", organizationId))
+            Filters.elemMatch(UserCodec.ALL_GROUPS, Filters.eq(GROUP_ORGANIZATION_ID, organizationId))
       );
    }
 
@@ -190,5 +312,9 @@ public class MongoUserDao extends MongoSystemScopedDao implements UserDao {
 
    MongoCollection<User> databaseCollection() {
       return database.getCollection(databaseCollectionName(), User.class);
+   }
+
+   private MongoCollection<Document> rawCollection() {
+      return database.getCollection(databaseCollectionName());
    }
 }

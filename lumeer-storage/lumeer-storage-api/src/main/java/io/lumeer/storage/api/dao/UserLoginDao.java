@@ -18,6 +18,7 @@
  */
 package io.lumeer.storage.api.dao;
 
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.Map;
 
@@ -30,5 +31,12 @@ public interface UserLoginDao {
    ZonedDateTime getPreviousLoginDate(final String userId);
 
    Map<String, ZonedDateTime> getUsersLastLogins();
+
+   /**
+    * Deletes the login records of the user that are older than the given instant.
+    *
+    * @return the number of deleted records.
+    */
+   long deleteUserLogins(final String userId, final Instant before);
 
 }
