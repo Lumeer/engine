@@ -18,8 +18,6 @@
  */
 package io.lumeer.core.auth;
 
-import io.lumeer.core.facade.ConfigurationFacade;
-
 import java.io.IOException;
 import java.io.Serializable;
 import java.util.Objects;
@@ -39,9 +37,11 @@ public class HeadersFilter implements AuthFilter, Serializable {
    private static final String TIMESTAMP_HEADER = "X-Lumeer-Start-Timestamp";
    private static final String LOCALE_HEADER = "X-Lumeer-Locale";
    private static final String TIMEZONE_HEADER = "X-Lumeer-Timezone";
+   private static final String PREFLIGHT_MAX_AGE = "600"; // seconds
 
+   // the policy is the same for all sessions of the node
    @Inject
-   private ConfigurationFacade configurationFacade;
+   private AuthSettings authSettings;
 
    @Inject
    private RequestDataKeeper requestDataKeeper;
@@ -56,7 +56,11 @@ public class HeadersFilter implements AuthFilter, Serializable {
 
    @Override
    public FilterResult doFilter(final HttpServletRequest req, final HttpServletResponse res) throws IOException, ServletException {
-      addCorsHeaders(req, res);
+      // the preflight is answered here, before any other check, it never carries credentials
+      if (addCorsHeaders(req, res)) {
+         res.setStatus(HttpServletResponse.SC_NO_CONTENT);
+         return FilterResult.BREAK;
+      }
 
       parseViewId(req);
       parseRequestData(req);
@@ -68,15 +72,41 @@ public class HeadersFilter implements AuthFilter, Serializable {
       return FilterResult.CONTINUE;
    }
 
-   private void addCorsHeaders(HttpServletRequest req, HttpServletResponse res) {
-      res.addHeader("Access-Control-Allow-Origin", req.getHeader("Origin"));
+   /**
+    * Adds the CORS headers the origin of the request is entitled to.
+    *
+    * @return whether the request is a CORS preflight, which is completely answered by the headers.
+    */
+   private boolean addCorsHeaders(final HttpServletRequest req, final HttpServletResponse res) {
+      final String origin = req.getHeader(AuthCsrfCheck.ORIGIN_HEADER);
+      final boolean preflight = "OPTIONS".equals(req.getMethod()) && origin != null && !origin.isEmpty() && req.getHeader("Access-Control-Request-Method") != null;
+
+      // the answer depends on the origin even when there are no CORS headers
+      res.addHeader("Vary", "Origin");
+
+      final CorsPolicy.Decision decision = authSettings.getCorsPolicy().decide(req);
+      if (decision == CorsPolicy.Decision.NONE) {
+         return preflight;
+      }
+
+      if (decision == CorsPolicy.Decision.PUBLIC) {
+         res.addHeader("Access-Control-Allow-Origin", "*");
+      } else {
+         res.addHeader("Access-Control-Allow-Origin", origin);
+         res.addHeader("Access-Control-Allow-Credentials", "true");
+      }
       res.addHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH");
-      res.addHeader("Access-Control-Allow-Credentials", "true");
       res.addHeader("Access-Control-Expose-Headers", TIMESTAMP_HEADER);
-      String reqHeader = req.getHeader("Access-Control-Request-Headers");
+      final String reqHeader = req.getHeader("Access-Control-Request-Headers");
       if (reqHeader != null && !reqHeader.isEmpty()) {
          res.addHeader("Access-Control-Allow-Headers", reqHeader);
       }
+      // the report-only answer is not cached, so that the switch to the enforce mode works at once
+      if (preflight && decision != CorsPolicy.Decision.REPORT_ONLY) {
+         res.addHeader("Access-Control-Max-Age", PREFLIGHT_MAX_AGE);
+      }
+
+      return preflight;
    }
 
    private void parseViewId(final HttpServletRequest req) {
