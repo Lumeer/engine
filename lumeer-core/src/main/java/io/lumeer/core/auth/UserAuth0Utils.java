@@ -28,6 +28,7 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.JWTVerifier;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.auth0.net.AuthRequest;
+import com.auth0.net.TokenRequest;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.Serializable;
@@ -118,9 +119,33 @@ public class UserAuth0Utils implements Serializable {
    }
 
    public TokenHolder exchangeCode(final String authorizationCode) throws Auth0Exception {
+      return exchangeCode(authorizationCode, null);
+   }
+
+   /**
+    * Exchanges the authorization code for tokens.
+    *
+    * @param authorizationCode
+    *       the code from the login callback.
+    * @param codeVerifier
+    *       the PKCE verifier of the login, null or empty when PKCE was not used.
+    */
+   public TokenHolder exchangeCode(final String authorizationCode, final String codeVerifier) throws Auth0Exception {
       final AuthAPI auth0 = new AuthAPI(domain, clientId, clientSecret);
       final String notNullRedirectUri = StringUtils.isNotEmpty(redirectUri) ? redirectUri : "http://localhost:7000/auth";
-      return auth0.exchangeCode(authorizationCode, notNullRedirectUri).execute();
+      final TokenRequest request = auth0.exchangeCode(authorizationCode, notNullRedirectUri);
+      if (StringUtils.isNotEmpty(codeVerifier)) {
+         request.addParameter("code_verifier", codeVerifier); // the SDK has no dedicated method
+      }
+      return request.execute();
+   }
+
+   /**
+    * Revokes the refresh token issued to the application client.
+    */
+   public void revokeRefreshToken(final String refreshToken) throws Auth0Exception {
+      final AuthAPI auth0 = new AuthAPI(domain, clientId, clientSecret);
+      auth0.revokeToken(refreshToken).execute();
    }
 
    private void refreshManagementApiToken() throws Auth0Exception {

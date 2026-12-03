@@ -19,6 +19,8 @@
    <Loggers>
       <Logger name="com" level="info"/>
       <Logger name="org" level="info"/>
+      <!-- every test class logs the whole client settings on connect, about a third of the CI build log -->
+      <Logger name="org.mongodb.driver" level="warn"/>
       <Logger name="io.lumeer" level="info"/>
       <Root level="info">
          <AppenderRef ref="ASYNC"/>
