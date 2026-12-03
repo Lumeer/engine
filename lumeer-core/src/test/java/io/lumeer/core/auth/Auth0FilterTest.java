@@ -29,6 +29,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -167,6 +168,82 @@ public class Auth0FilterTest {
       verify(chain).doFilter(any(), any());
       assertThat(authUserCache()).containsKey(token);
       assertThat(session.get().user.getEmail()).isEqualTo(EMAIL);
+   }
+
+   @Test
+   public void verifiedIdentityIsNotAskedForAgainWithAnotherToken() throws Exception {
+      doReturn(verifiedIdentity()).when(filter).getUserInfo(anyString());
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      // the user interface comes with a new token after every page load
+      final String firstToken = token;
+      token = otherToken();
+      session.set(new AuthenticatedUser.AuthUserInfo());
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      verify(filter, times(1)).getUserInfo(anyString());
+      verify(authenticatedUser, times(2)).checkUser(anyBoolean());
+      verify(chain, times(2)).doFilter(any(), any());
+      assertThat(session.get().user.getEmail()).isEqualTo(EMAIL);
+      assertThat(session.get().user.getAuthIds()).containsExactly(AUTH_ID);
+      assertThat(session.get().user.isEmailVerified()).isTrue();
+      assertThat(session.get().accessToken).isEqualTo(token);
+      // each token has its own user object and the taken over identity keeps its age
+      assertThat(authUserCache().get(token).user).isNotSameAs(authUserCache().get(firstToken).user);
+      assertThat(authUserCache().get(token).lastUpdated).isEqualTo(authUserCache().get(firstToken).lastUpdated);
+   }
+
+   @Test
+   public void unverifiedIdentityIsAskedForWithEveryToken() throws Exception {
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      token = otherToken();
+      session.set(new AuthenticatedUser.AuthUserInfo());
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      verify(filter, times(2)).getUserInfo(anyString());
+   }
+
+   @Test
+   public void oldIdentityIsAskedForAgain() throws Exception {
+      doReturn(verifiedIdentity()).when(filter).getUserInfo(anyString());
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      // the answer of the identity provider is eleven minutes old
+      knownIdentities().put(AUTH_ID, new Auth0Filter.KnownIdentity(verifiedIdentity(), System.currentTimeMillis() - 11L * 60 * 1000));
+      token = otherToken();
+      session.set(new AuthenticatedUser.AuthUserInfo());
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      verify(filter, times(2)).getUserInfo(anyString());
+   }
+
+   @Test
+   public void identityOfAnotherSubjectIsNotTakenOver() throws Exception {
+      doReturn(verifiedIdentity()).when(filter).getUserInfo(anyString());
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      token = JWT.create().withSubject("auth0|somebody-else").withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+      session.set(new AuthenticatedUser.AuthUserInfo());
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      verify(filter, times(2)).getUserInfo(anyString());
+   }
+
+   private static User verifiedIdentity() {
+      final User identity = new User(EMAIL);
+      identity.setAuthIds(Set.of(AUTH_ID));
+      identity.setEmailVerified(true);
+      return identity;
+   }
+
+   private static String otherToken() {
+      return JWT.create().withSubject(AUTH_ID).withClaim("serial", 2).withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+   }
+
+   @SuppressWarnings("unchecked")
+   private Map<String, Auth0Filter.KnownIdentity> knownIdentities() throws Exception {
+      return (Map<String, Auth0Filter.KnownIdentity>) get("knownIdentities");
    }
 
    @Test

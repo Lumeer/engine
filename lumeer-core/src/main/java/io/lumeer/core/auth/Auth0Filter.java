@@ -109,6 +109,10 @@ public class Auth0Filter implements Filter {
    private Map<String, Semaphore> semaphores = new ConcurrentHashMap<>();
    // tokens whose identity was refused because of an unverified email, with the time of the refusal
    private Map<String, Long> refusedTokens = new ConcurrentHashMap<>();
+   // what the identity provider said about the users with a verified email, by the subject of their tokens.
+   // The user interface gets a new access token with every page load, asking the identity provider about
+   // each of them runs into its rate limit; the signature of the token already proves whose it is.
+   private Map<String, KnownIdentity> knownIdentities = new ConcurrentHashMap<>();
 
    private JWTVerifier verifier = null;
    private String domain;
@@ -261,10 +265,18 @@ public class Auth0Filter implements Filter {
                try {
                   final AuthenticatedUser.AuthUserInfo newAuthUserInfo = new AuthenticatedUser.AuthUserInfo();
 
+                  // what is known about the user from another token of theirs is as good as a new answer,
+                  // as long as it is not older than an answer kept for a single token may get
+                  final KnownIdentity known = knownIdentity(jwt.getSubject());
+                  if (known != null) {
+                     newAuthUserInfo.user = known.toUser();
+                  }
+
                   // try to get user info 3 times in a row with 500ms delays
                   for (int i = 0; i < 3 && newAuthUserInfo.user == null; i++) {
                      try {
                         newAuthUserInfo.user = getUserInfo(accessToken);
+                        rememberIdentity(jwt.getSubject(), newAuthUserInfo.user);
                      } catch (Auth0Exception a0e) {
                         try {
                            Thread.sleep(500);
@@ -298,7 +310,8 @@ public class Auth0Filter implements Filter {
                      authenticatedUser.setAuthUserInfo(new AuthenticatedUser.AuthUserInfo());
                      throw e;
                   }
-                  newAuthUserInfo.lastUpdated = System.currentTimeMillis();
+                  // an identity taken over keeps its age, so that it is asked for again in time
+                  newAuthUserInfo.lastUpdated = known != null ? known.fetchedAt : System.currentTimeMillis();
                   refusedTokens.remove(accessToken);
                   // cache the user only after the check passed, the requests waiting for it must not run with an unchecked user
                   authUserCache.put(accessToken, newAuthUserInfo);
@@ -459,9 +472,54 @@ public class Auth0Filter implements Filter {
       }
    }
 
+   private KnownIdentity knownIdentity(final String subject) {
+      final KnownIdentity known = subject == null ? null : knownIdentities.get(subject);
+      return known != null && known.fetchedAt + TOKEN_REFRESH_PERIOD > System.currentTimeMillis() ? known : null;
+   }
+
+   // only for a verified email: an unverified one is asked for again every few seconds, until it gets verified
+   private void rememberIdentity(final String subject, final User user) {
+      if (subject == null) {
+         return;
+      }
+      if (user.isEmailVerified() && user.getAuthIds() != null && user.getAuthIds().contains(subject)) {
+         knownIdentities.put(subject, new KnownIdentity(user, System.currentTimeMillis()));
+      } else {
+         knownIdentities.remove(subject);
+      }
+   }
+
+   /**
+    * The answer of the identity provider about a user and the time it was given at.
+    */
+   static final class KnownIdentity {
+      private final String email;
+      private final String name;
+      private final Set<String> authIds;
+      final long fetchedAt;
+
+      KnownIdentity(final User user, final long fetchedAt) {
+         this.email = user.getEmail();
+         this.name = user.getName();
+         this.authIds = new HashSet<>(user.getAuthIds());
+         this.fetchedAt = fetchedAt;
+      }
+
+      // a new object every time, the user of a session gets changed when it is checked
+      User toUser() {
+         final User user = new User(email);
+         user.setAuthIds(new HashSet<>(authIds));
+         user.setName(name);
+         user.setEmailVerified(true);
+         return user;
+      }
+   }
+
    private void cleanCache() {
       if (lastCheck.get() + 60_000 < System.currentTimeMillis()) {
          lastCheck.set(System.currentTimeMillis());
+
+         knownIdentities.values().removeIf(known -> known.fetchedAt + TOKEN_REFRESH_PERIOD <= System.currentTimeMillis());
 
          // the refusal is needed only by the requests that waited for the check
          refusedTokens.values().removeIf(refusedAt -> refusedAt + 60_000 < System.currentTimeMillis());
