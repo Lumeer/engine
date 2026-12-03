@@ -45,7 +45,6 @@ class AutomationSandboxTest {
         getBindings("js").putMember("thisDocument", DocumentBridge(Document(data)))
         getBindings("js").putMember("thisLink", LinkBridge(LinkInstance("lt1", listOf("d1", "d2")).apply { setData(DataDocument().append("w", 7L)) }))
         getBindings("js").putMember("records", listOf(DocumentBridge(Document(DataDocument().append("a1", "R1"))), DocumentBridge(Document(DataDocument().append("a1", "R2")))))
-        eval("js", LegacyScriptShim.SCRIPT)
     }
 
     private fun Context.run(code: String) = eval("js", "var lumeer = Polyglot.import('lumeer');\n$code")
@@ -55,7 +54,6 @@ class AutomationSandboxTest {
         context().use { context ->
             assertThat(context.run("lumeer.escapeHtml('<b>')").asString()).isEqualTo("&lt;b&gt;")
             assertThat(context.run("lumeer.getListSize(['a', 'b', 'c'])").asInt()).isEqualTo(3)
-            assertThat(context.run("moment(0).add(1, 'days').valueOf() > 0").asBoolean()).isTrue
         }
     }
 

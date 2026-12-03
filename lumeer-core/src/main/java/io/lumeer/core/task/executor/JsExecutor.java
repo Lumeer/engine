@@ -20,7 +20,6 @@ package io.lumeer.core.task.executor;
 
 import io.lumeer.api.model.Document;
 import io.lumeer.api.model.LinkInstance;
-import io.lumeer.core.js.LegacyScriptShim;
 import io.lumeer.core.js.AutomationContexts;
 import io.lumeer.core.task.ContextualTask;
 import io.lumeer.core.task.TaskExecutor;
@@ -68,8 +67,7 @@ public class JsExecutor {
          }
       }, lumeerBridge.getAutomationTimeout());
 
-      // code generated before calls moment, numbro and he: the shim runs it on the lumeer bridge
-      final String jsCode = getJsLib() + LegacyScriptShim.SCRIPT + "\n" + js;
+      final String jsCode = getJsLib() + js;
 
       context.eval("js", jsCode);
    }

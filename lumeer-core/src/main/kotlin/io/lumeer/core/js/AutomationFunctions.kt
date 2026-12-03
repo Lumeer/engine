@@ -75,13 +75,6 @@ object AutomationFunctions {
     fun formatCurrency(locale: String, decimals: Double, value: Value?): String =
         AutomationNumbers.formatCurrency(locale, decimals, AutomationJsValues.toJs(value))
 
-    /** Code generated before for moment: moment(date) with the operations, see [LegacyScriptShim] */
-    @JvmStatic
-    fun dateChain(date: Value?, operations: Value?): Double {
-        val ops = (AutomationJsValues.toJs(operations) as? List<*>).orEmpty().map { (it as? List<*>).orEmpty() }
-        return dates.dateChain(AutomationJsValues.toJs(date), ops)
-    }
-
     /** Block "escape HTML" */
     @JvmStatic
     fun escapeHtml(value: Value?): String = AutomationHtml.escape(AutomationJsValues.toJs(value))

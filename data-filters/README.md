@@ -80,13 +80,7 @@ en-gb. The data of the locales other than en, cs and hu is generated from moment
 (`DateLocaleData.kt`). Other locale keys use their base language when it is supported (es-mx: es), otherwise en. This is
 the one intended change: before, moment formatted all its 140 locales; a block with for example "ja" now gives English.
 
-**Code generated before.** Rules saved before call moment, numbro and he directly. The engine adds a small script
-(`io.lumeer.core.js.LegacyScriptShim`) that provides `moment(date)` (it records the calls, and the bridge evaluates them
-with `AutomationDates.dateChain`), `formatMomentJsDate`, `parseMomentJsDate`, `lumeer_numbro` and `he`, so these rules
-keep working; web-ui generates the `lumeer.*` calls.
-
-"Subtract" with sticky months/quarters/years subtracts; the block generated an add for it before, and rules saved then
-keep adding (the shim runs their code as it was). Quirks of the original block code that are kept: a fractional count
+"Subtract" with sticky months/quarters/years subtracts (the block generated an add for it before). Quirks of the original block code that are kept: a fractional count
 of business days fails (the plugin looped forever), `Math.pow` of the script engine (integer powers by squaring) is used
 for currency rounding.
 
