@@ -222,18 +222,6 @@ public class LumeerBridge {
       }
    }
 
-   /** moment calls of code generated before, see LegacyScriptShim */
-   @SuppressWarnings("unused")
-   @HostAccess.Export
-   public double dateChain(final Value date, final Value operations) {
-      try {
-         return AutomationFunctions.dateChain(date, operations);
-      } catch (Exception e) {
-         cause = e;
-         throw e;
-      }
-   }
-
    /** Block "escape HTML": lumeer.escapeHtml(value) */
    @SuppressWarnings("unused")
    @HostAccess.Export
