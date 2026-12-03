@@ -58,12 +58,17 @@ public class CorsPolicyTest {
 
    @BeforeEach
    public void setUp() {
-      Logger.getLogger(CorsPolicy.class.getName()).addHandler(logHandler);
+      final Logger logger = Logger.getLogger(CorsPolicy.class.getName());
+      logger.addHandler(logHandler);
+      // the tests report thousands of origins; keep them out of the build log, which has a maximum length on CI
+      logger.setUseParentHandlers(false);
    }
 
    @AfterEach
    public void tearDown() {
-      Logger.getLogger(CorsPolicy.class.getName()).removeHandler(logHandler);
+      final Logger logger = Logger.getLogger(CorsPolicy.class.getName());
+      logger.removeHandler(logHandler);
+      logger.setUseParentHandlers(true);
    }
 
    @Test
