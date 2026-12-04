@@ -58,6 +58,15 @@ class AutomationSandboxTest {
     }
 
     @Test
+    fun templateReplacementsAreFilledIn() {
+        context().use { context ->
+            assertThat(context.run("lumeer.formatTemplate('Task \${name} for \${who}, \${count}x\${empty}', ['name::' + String(lumeer.getDocumentAttribute(thisDocument, 'a1')), 'who::' + String(lumeer.getDocumentAttribute(thisDocument, 'a3')), 'count::' + String(lumeer.getDocumentAttribute(thisDocument, 'a2')), 'empty::'], '::')").asString())
+                .isEqualTo("Task Task 1 for [red, blue], 5x")
+            assertThat(context.run("lumeer.formatTemplate('A \${x} B', 'x::1', '::')").asString()).isEqualTo("A 1 B")
+        }
+    }
+
+    @Test
     fun javaClassesAreNotReachable() {
         context().use { context ->
             assertThatThrownBy { context.run("Java.type('java.lang.Runtime').getRuntime().exec('id')") }.isInstanceOf(PolyglotException::class.java)
