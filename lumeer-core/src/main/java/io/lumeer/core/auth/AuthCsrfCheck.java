@@ -41,8 +41,8 @@ public final class AuthCsrfCheck {
    }
 
    /**
-    * Tells the requests of the cookie-based user interface (new shape) from those of the older one
-    * that sends the tokens in the query string (old shape).
+    * Tells the requests of the cookie-based user interface (new shape) from those without the custom header
+    * (old shape), which the auth endpoints refuse.
     *
     * @param header
     *       the value of the {@link #HEADER} request header.

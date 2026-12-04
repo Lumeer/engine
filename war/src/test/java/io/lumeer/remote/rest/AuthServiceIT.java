@@ -307,76 +307,70 @@ public class AuthServiceIT extends ServiceIntegrationTestBase {
       assertThat(response.getHeaderString("Access-Control-Allow-Headers")).containsIgnoringCase("x-lumeer-auth");
    }
 
-   // ---- old shape
+   // ---- requests of the user interface released before the cookie
 
    @Test
-   public void oldShapeExchangeReturnsRefreshTokenInBodyAndSetsNoCookie() throws Exception {
-      auth0.willAnswer(ACCESS, REFRESH, EXPIRES_IN);
-
-      // exactly what the user interface released before sends
-      final Response response = client.target(basePath() + "auth/exchange-code").queryParam("code", CODE).request(MediaType.APPLICATION_JSON).post(Entity.json("{}"));
-
-      assertThat(response.getStatus()).isEqualTo(200);
-      final JsonNode json = mapper.readTree(response.readEntity(String.class));
-      assertThat(json.get("accessToken").asText()).isEqualTo(ACCESS);
-      assertThat(json.get("refreshToken").asText()).isEqualTo(REFRESH);
-      assertThat(json.get("tokenType").asText()).isEqualTo("Bearer");
-      assertThat(json.get("expiresIn").asLong()).isEqualTo(EXPIRES_IN);
-      assertThat(refreshCookieHeader(response)).isNull();
-      assertThat(auth0.getCalls()).containsExactly("exchange:" + CODE + ":null");
-   }
-
-   @Test
-   public void oldShapeRefreshReturnsRefreshTokenInBodyAndSetsNoCookie() throws Exception {
-      auth0.willAnswer(ACCESS_2, REFRESH_2, EXPIRES_IN);
-
-      final Response response = client.target(basePath() + "auth/refresh").queryParam("token", LEGACY).request(MediaType.APPLICATION_JSON).post(Entity.json("{}"));
-
-      assertThat(response.getStatus()).isEqualTo(200);
-      final JsonNode json = mapper.readTree(response.readEntity(String.class));
-      assertThat(json.get("accessToken").asText()).isEqualTo(ACCESS_2);
-      assertThat(json.get("refreshToken").asText()).isEqualTo(REFRESH_2);
-      assertThat(json.get("expiresIn").asLong()).isEqualTo(EXPIRES_IN);
-      assertThat(json.has("persistent")).isFalse();
-      assertThat(refreshCookieHeader(response)).isNull();
-      assertThat(auth0.getCalls()).containsExactly("refresh:" + LEGACY);
-   }
-
-   @Test
-   public void oldShapeRefreshWithValidCookieAndEmptyTokenIsBadRequest() {
+   public void refreshWithTokenInQueryStringIsRefusedWithoutAuth0Call() {
       final String cookie = login();
 
       final List<Response> responses = new ArrayList<>();
-      responses.add(client.target(basePath() + "auth/refresh").queryParam("token", "").request(MediaType.APPLICATION_JSON).header("Cookie", cookieName + "=" + cookie).post(Entity.json("{}")));
-      responses.add(request("refresh").header("Origin", origin).header("Cookie", cookieName + "=" + cookie).post(Entity.json("{}")));
-      responses.add(request("exchange-code").header("Origin", origin).header("Cookie", cookieName + "=" + cookie).post(Entity.json("{\"code\":\"" + CODE + "\"}")));
+      // exactly what the user interface released before sent
+      responses.add(client.target(basePath() + "auth/refresh").queryParam("token", LEGACY).request(MediaType.APPLICATION_JSON).post(Entity.json("{}")));
+      responses.add(client.target(basePath() + "auth/refresh").queryParam("token", LEGACY).request(MediaType.APPLICATION_JSON).header("Origin", origin).header("Cookie", cookieName + "=" + cookie).post(Entity.json("{}")));
 
       for (final Response response : responses) {
          final String body = response.readEntity(String.class);
 
-         assertThat(response.getStatus()).isEqualTo(400);
-         assertThat(body).doesNotContain(REFRESH).doesNotContain("refreshToken");
+         assertThat(response.getStatus()).isEqualTo(403);
+         assertThat(body).doesNotContain(REFRESH).doesNotContain(LEGACY).doesNotContain("refreshToken");
          assertThat(refreshCookieHeader(response)).isNull();
       }
       assertThat(auth0.getCalls()).isEmpty();
    }
 
    @Test
-   public void oldShapeFailureIsBadRequestWithoutAnyPartOfTheToken() {
-      auth0.willFail(new APIException(Map.of("error", "invalid_grant", "error_description", "Unknown or invalid refresh token."), 403));
+   public void exchangeWithCodeInQueryStringIsRefusedWithoutAuth0Call() {
+      final List<Response> responses = new ArrayList<>();
+      responses.add(client.target(basePath() + "auth/exchange-code").queryParam("code", CODE).request(MediaType.APPLICATION_JSON).post(Entity.json("{}")));
+      responses.add(request("exchange-code").header("Origin", origin).post(Entity.json("{\"code\":\"" + CODE + "\"}")));
 
-      final Response response = client.target(basePath() + "auth/refresh").queryParam("token", LEGACY).request(MediaType.APPLICATION_JSON).post(Entity.json("{}"));
+      for (final Response response : responses) {
+         final String body = response.readEntity(String.class);
+
+         assertThat(response.getStatus()).isEqualTo(403);
+         assertThat(body).doesNotContain("accessToken").doesNotContain("refreshToken");
+         assertThat(refreshCookieHeader(response)).isNull();
+      }
+
+      // without a body the request does not get to the endpoint at all
+      final Response noBody = client.target(basePath() + "auth/exchange-code").queryParam("code", CODE).request(MediaType.APPLICATION_JSON).post(null);
+      assertThat(noBody.readEntity(String.class)).doesNotContain("accessToken").doesNotContain("refreshToken");
+      assertThat(noBody.getStatus()).isEqualTo(415);
+      assertThat(refreshCookieHeader(noBody)).isNull();
+
+      assertThat(auth0.getCalls()).isEmpty();
+   }
+
+   @Test
+   public void tokenInQueryStringIsIgnoredAndNoAnswerContainsRefreshToken() throws Exception {
+      final String cookie = login();
+      auth0.willAnswer(ACCESS_2, REFRESH_2, EXPIRES_IN);
+
+      // the cookie decides, whatever the query string says
+      final Response response = client.target(basePath() + "auth/refresh").queryParam("token", LEGACY).request(MediaType.APPLICATION_JSON)
+                                      .header(AUTH_HEADER, "1").header("Origin", origin).header("Cookie", cookieName + "=" + cookie).post(Entity.json("{}"));
       final String body = response.readEntity(String.class);
 
-      assertThat(response.getStatus()).isEqualTo(400);
-      assertThat(body).doesNotContain(LEGACY.substring(LEGACY.length() - 3));
-      assertThat(refreshCookieHeader(response)).isNull();
+      assertThat(response.getStatus()).isEqualTo(200);
+      assertThat(mapper.readTree(body).fieldNames()).toIterable().containsExactlyInAnyOrder("accessToken", "tokenType", "expiresIn", "persistent");
+      assertThat(body).doesNotContain(REFRESH).doesNotContain(REFRESH_2).doesNotContain(LEGACY).doesNotContainIgnoringCase("refresh");
+      assertThat(auth0.getCalls()).containsExactly("refresh:" + REFRESH);
    }
 
    // ---- login with user name and password
 
    @Test
-   public void userLoginIsUnchangedAndSetsNoCookie() throws Exception {
+   public void userLoginSetsNoCookieAndIsLimitedPerClient() throws Exception {
       // without credentials the login fails before it gets to Auth0, the answer is the empty token holder as before
       final Response response = client.target(basePath() + "users/login").request(MediaType.APPLICATION_JSON)
                                       .post(Entity.form(new Form().param("userName", "").param("password", "")));
@@ -386,6 +380,16 @@ public class AuthServiceIT extends ServiceIntegrationTestBase {
       assertThat(mapper.readTree(body).isObject()).isTrue();
       assertThat(refreshCookieHeader(response)).isNull();
       assertThat(auth0.getCalls()).isEmpty();
+
+      // the only test that logs in this way: the attempts of one client address are limited
+      Response last = response;
+      for (int i = 0; i < 10; i++) {
+         last = client.target(basePath() + "users/login").request(MediaType.APPLICATION_JSON)
+                      .post(Entity.form(new Form().param("userName", "").param("password", "")));
+         last.readEntity(String.class);
+      }
+      assertThat(last.getStatus()).isEqualTo(429);
+      assertThat(Integer.parseInt(last.getHeaderString("Retry-After"))).isBetween(1, 60);
    }
 
    // ---- helpers
