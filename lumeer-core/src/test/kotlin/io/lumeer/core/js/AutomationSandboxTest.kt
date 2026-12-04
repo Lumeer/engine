@@ -42,6 +42,7 @@ class AutomationSandboxTest {
     private fun context(): Context = AutomationContexts.automation().apply {
         polyglotBindings.putMember("lumeer", bridge())
         val data = DataDocument().append("a1", "Task 1").append("a2", 5L).append("a3", listOf("red", "blue")).append("a5", java.util.Date(0)).append("a10", DataDocument().append("k", "v"))
+            .append("a11", java.math.BigDecimal("2.5")).append("a12", listOf(java.math.BigDecimal("1.5"), 2L, listOf(java.math.BigDecimal("0.5"))))
         getBindings("js").putMember("thisDocument", DocumentBridge(Document(data)))
         getBindings("js").putMember("thisLink", LinkBridge(LinkInstance("lt1", listOf("d1", "d2")).apply { setData(DataDocument().append("w", 7L)) }))
         getBindings("js").putMember("records", listOf(DocumentBridge(Document(DataDocument().append("a1", "R1"))), DocumentBridge(Document(DataDocument().append("a1", "R2")))))
@@ -64,6 +65,52 @@ class AutomationSandboxTest {
                 .isEqualTo("Task Task 1 for [red, blue], 5x")
             assertThat(context.run("lumeer.formatTemplate('A \${x} B', 'x::1', '::')").asString()).isEqualTo("A 1 B")
         }
+    }
+
+    @Test
+    fun decimalsInListsAreNumbers() {
+        context().use { context ->
+            assertThat(context.run("lumeer.getDocumentAttribute(thisDocument, 'a12')[0] + 1").asDouble()).isEqualTo(2.5)
+            assertThat(context.run("String(lumeer.getDocumentAttribute(thisDocument, 'a12')[0])").asString()).isEqualTo("1.5")
+            assertThat(context.run("lumeer.getDocumentAttribute(thisDocument, 'a12')[2][0] * 2").asDouble()).isEqualTo(1.0)
+            assertThat(context.run("lumeer.getDocumentAttribute([thisDocument], 'a12')[0][0] + 1").asDouble()).isEqualTo(2.5)
+        }
+    }
+
+    /** The values of records read the same way as in the unrestricted context automations ran in before. */
+    @Test
+    fun recordValuesReadAsWithoutSandbox() {
+        val expressions = listOf("a1", "a2", "a3", "a5", "a10", "a11", "missing").flatMap {
+            listOf(
+                "String(lumeer.getDocumentAttribute(thisDocument, '$it'))",
+                "'' + lumeer.getDocumentAttribute(thisDocument, '$it')",
+                "String(lumeer.getDocumentAttribute([thisDocument, thisDocument], '$it'))",
+                "'' + lumeer.getDocumentAttribute([thisDocument], '$it')[0]"
+            )
+        } + listOf(
+            "lumeer.getDocumentAttribute(thisDocument, 'a3').join('+')",
+            "lumeer.getDocumentAttribute(thisDocument, 'a3').indexOf('blue')",
+            "JSON.stringify(lumeer.getDocumentAttribute(thisDocument, 'a3'))",
+            "lumeer.getDocumentAttribute(thisDocument, 'a10').k",
+            "lumeer.getDocumentAttribute(thisDocument, 'a11') + 1",
+            "new Date(lumeer.getDocumentAttribute(thisDocument, 'a5')).toISOString()",
+            "lumeer.escapeHtml(lumeer.getDocumentAttribute(thisDocument, 'a1'))",
+            "lumeer.formatTemplate('\${a} \${b}', ['a::' + lumeer.getDocumentAttribute(thisDocument, 'a3'), 'b::' + lumeer.getDocumentAttribute(thisDocument, 'a2')], '::')",
+            "String(records.map(r => lumeer.getDocumentAttribute(r, 'a1')))"
+        )
+
+        fun Context.results() = expressions.map { expression -> runCatching { run(expression).toString() }.getOrElse { "error" } }
+
+        val engine = org.graalvm.polyglot.Engine.newBuilder().option("engine.WarnInterpreterOnly", "false").build()
+        val unrestricted = Context.newBuilder("js").engine(engine).allowAllAccess(true).build().apply {
+            polyglotBindings.putMember("lumeer", bridge())
+            context().use { sandbox -> listOf("thisDocument", "records").forEach { getBindings("js").putMember(it, sandbox.getBindings("js").getMember(it).asHostObject<Any>()) } }
+        }
+
+        val expected = unrestricted.use { it.results() }
+        val actual = context().use { it.results() }
+        assertThat(expressions.zip(actual)).isEqualTo(expressions.zip(expected))
+        assertThat(expected).doesNotContain("error")
     }
 
     @Test
