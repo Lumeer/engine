@@ -28,6 +28,7 @@ import io.lumeer.api.model.UserInvitation;
 import io.lumeer.api.model.UserOnboarding;
 import io.lumeer.api.view.UserViews;
 import io.lumeer.core.WorkspaceKeeper;
+import io.lumeer.core.auth.LoginRateLimiter;
 import io.lumeer.core.auth.RequestDataKeeper;
 import io.lumeer.core.facade.OrganizationFacade;
 import io.lumeer.core.facade.PaymentFacade;
@@ -43,6 +44,7 @@ import java.util.List;
 import java.util.Set;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
@@ -65,6 +67,12 @@ public class UserService extends AbstractService {
 
    @Inject
    private UserFacade userFacade;
+
+   @Inject
+   private LoginRateLimiter loginRateLimiter;
+
+   @Inject
+   private HttpServletRequest servletRequest;
 
    @Inject
    private PaymentFacade paymentFacade;
@@ -246,6 +254,11 @@ public class UserService extends AbstractService {
    @Path("login")
    @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
    public Response userLogin(@FormParam("userName") final String userName, @FormParam("password") final String password) {
+      final long secondsToWait = loginRateLimiter.secondsToWait(servletRequest.getRemoteAddr());
+      if (secondsToWait > 0) {
+         return Response.status(Response.Status.TOO_MANY_REQUESTS).header("Retry-After", secondsToWait).build();
+      }
+
       final TokenHolder holder = userFacade.userLogin(userName, password);
       return Response.ok(holder).build();
    }

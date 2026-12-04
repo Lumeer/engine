@@ -19,8 +19,8 @@
 package io.lumeer.api.model;
 
 /**
- * The answer of the cookie-based auth endpoints. Unlike {@link TokenResponse} it has no place for a refresh token,
- * which stays in the HttpOnly cookie and never gets to the page.
+ * The answer of the cookie-based auth endpoints. It has no place for a refresh token, which stays in the HttpOnly
+ * cookie and never gets to the page.
  */
 public class SessionTokenResponse {
 

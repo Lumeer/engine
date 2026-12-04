@@ -19,7 +19,6 @@
 package io.lumeer.core.facade;
 
 import io.lumeer.api.model.SessionTokenResponse;
-import io.lumeer.api.model.TokenResponse;
 import io.lumeer.core.auth.Auth0TokenGateway;
 import io.lumeer.core.auth.AuthCsrfCheck;
 import io.lumeer.core.auth.AuthSettings;
@@ -49,13 +48,12 @@ import org.apache.commons.lang3.StringUtils;
  * The login session of a browser: the Auth0 refresh token is kept in an HttpOnly cookie ({@link RefreshCookie})
  * and the page gets access tokens only.
  * <p>
- * A request carrying the custom header ({@link AuthCsrfCheck#HEADER}) is of the new shape: it passes the CSRF check,
- * works with the cookie and never gets a refresh token in the answer. A request without the header is of the old
- * shape used by the user interface released before: tokens in the query string and in the answer, the cookie is
- * neither read nor set.
+ * Every request must carry the custom header ({@link AuthCsrfCheck#HEADER}) and pass the CSRF check. No endpoint
+ * takes a refresh token from the query string and no answer contains one. A request without the header, as the
+ * user interface released before the cookie sent it, is refused before the cookie is read or Auth0 is asked.
  * <p>
  * Every call writes one event to the log: endpoint, shape, outcome and the build of the user interface,
- * never any part of a token, code or cookie.
+ * never any part of a token, code or cookie. The shape is "old" for a request without the custom header.
  */
 @RequestScoped
 public class AuthFacade extends AbstractFacade {
@@ -147,7 +145,7 @@ public class AuthFacade extends AbstractFacade {
       }
 
       /**
-       * @return the body: an object to be sent as JSON, a plain text (old shape errors), or null for no body.
+       * @return the body, an object to be sent as JSON, or null for no body.
        */
       public Object getEntity() {
          return entity;
@@ -199,20 +197,12 @@ public class AuthFacade extends AbstractFacade {
    private Clock clock = Clock.systemUTC();
 
    /**
-    * Exchanges the authorization code of a finished login.
-    * New shape: the code and the optional PKCE verifier come in the JSON body ({@code {"code": "...", "codeVerifier": "..."}}),
-    * the session starts as a browser session. Old shape: the code comes in the query string.
+    * Exchanges the authorization code of a finished login. The session starts as a browser session.
     *
-    * @param queryCode
-    *       the value of the code query parameter.
     * @param body
-    *       the body of the request.
+    *       the body of the request, {@code {"code": "...", "codeVerifier": "..."}}, the PKCE verifier is optional.
     */
-   public Answer exchangeCode(final Call call, final String queryCode, final String body) {
-      if (!AuthCsrfCheck.isNewShape(call.authHeader)) {
-         return oldShapeExchange(call, queryCode);
-      }
-
+   public Answer exchangeCode(final Call call, final String body) {
       final RefreshCookie cookie = authSettings.getRefreshCookie();
       final Answer refusal = refuse(call, EXCHANGE_CODE, cookie, true);
       if (refusal != null) {
@@ -254,32 +244,10 @@ public class AuthFacade extends AbstractFacade {
             cookie.setCookieHeader(session, now), false);
    }
 
-   private Answer oldShapeExchange(final Call call, final String code) {
-      if (StringUtils.isEmpty(code)) {
-         return answer(call, EXCHANGE_CODE, BAD_REQUEST, 400, "Missing code.");
-      }
-
-      try {
-         final Auth0TokenGateway.Tokens tokens = tokenGateway.exchangeCode(code, null);
-         return answer(call, EXCHANGE_CODE, OK, 200, new TokenResponse(tokens.getAccessToken(), tokens.getRefreshToken(), tokens.getTokenType(), tokens.getExpiresIn()));
-      } catch (Auth0Exception | RuntimeException e) {
-         return answer(call, EXCHANGE_CODE, isRefused(e) ? EXCHANGE_FAILED : UPSTREAM_UNAVAILABLE, 400, "Unable to exchange code.");
-      }
-   }
-
    /**
-    * Issues a new access token.
-    * New shape: the refresh token is taken from the cookie, which is issued again. Old shape: the refresh token
-    * comes in the query string and the new one is returned in the body.
-    *
-    * @param queryToken
-    *       the value of the token query parameter.
+    * Issues a new access token. The refresh token is taken from the cookie, which is issued again.
     */
-   public Answer refresh(final Call call, final String queryToken) {
-      if (!AuthCsrfCheck.isNewShape(call.authHeader)) {
-         return oldShapeRefresh(call, queryToken);
-      }
-
+   public Answer refresh(final Call call) {
       final RefreshCookie cookie = authSettings.getRefreshCookie();
       final Answer refusal = refuse(call, REFRESH, cookie, true);
       if (refusal != null) {
@@ -313,19 +281,6 @@ public class AuthFacade extends AbstractFacade {
       return answer(call, REFRESH, OK, 200,
             new SessionTokenResponse(tokens.getAccessToken(), tokens.getTokenType(), tokens.getExpiresIn(), session.isPersistent()),
             cookie.setCookieHeader(refreshed, now), false);
-   }
-
-   private Answer oldShapeRefresh(final Call call, final String token) {
-      if (StringUtils.isEmpty(token)) {
-         return answer(call, REFRESH, BAD_REQUEST, 400, "Missing token.");
-      }
-
-      try {
-         final Auth0TokenGateway.Tokens tokens = tokenGateway.refreshToken(token);
-         return answer(call, REFRESH, OK, 200, new TokenResponse(tokens.getAccessToken(), tokens.getRefreshToken(), tokens.getTokenType(), tokens.getExpiresIn()));
-      } catch (Auth0Exception | RuntimeException e) {
-         return answer(call, REFRESH, isRefused(e) ? SESSION_INVALID : UPSTREAM_UNAVAILABLE, 400, "Unable to refresh token.");
-      }
    }
 
    /**
@@ -413,7 +368,7 @@ public class AuthFacade extends AbstractFacade {
    }
 
    /**
-    * The checks every request of the new shape must pass before anything else happens.
+    * The checks every request must pass before anything else happens.
     *
     * @return the refusal, or null when the request may go on.
     */

@@ -23,7 +23,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.lumeer.api.model.SessionTokenResponse;
-import io.lumeer.api.model.TokenResponse;
 import io.lumeer.core.auth.Auth0TokenGateway;
 import io.lumeer.core.auth.AuthSettings;
 import io.lumeer.core.auth.RefreshCookie;
@@ -137,7 +136,7 @@ public class AuthFacadeTest {
    public void newShapeExchangeSetsSessionCookieAndReturnsNoRefreshToken() throws Exception {
       gateway.answers.add(tokens(ACCESS, REFRESH));
 
-      final AuthFacade.Answer answer = facade.exchangeCode(newShape(null), null, "{\"code\": \"" + CODE + "\"}");
+      final AuthFacade.Answer answer = facade.exchangeCode(newShape(null), "{\"code\": \"" + CODE + "\"}");
 
       assertThat(answer.getStatus()).isEqualTo(200);
       assertThat(answer.getEntity()).isInstanceOf(SessionTokenResponse.class);
@@ -169,9 +168,9 @@ public class AuthFacadeTest {
       gateway.answers.add(tokens(ACCESS, REFRESH));
       gateway.answers.add(tokens(ACCESS, REFRESH));
 
-      facade.exchangeCode(newShape(null), null, "{\"code\":\"" + CODE + "\",\"codeVerifier\":\"" + VERIFIER + "\"}");
-      facade.exchangeCode(newShape(null), null, "{\"code\":\"" + CODE + "\"}");
-      facade.exchangeCode(newShape(null), null, "{\"code\":\"" + CODE + "\",\"codeVerifier\":\"\"}");
+      facade.exchangeCode(newShape(null), "{\"code\":\"" + CODE + "\",\"codeVerifier\":\"" + VERIFIER + "\"}");
+      facade.exchangeCode(newShape(null), "{\"code\":\"" + CODE + "\"}");
+      facade.exchangeCode(newShape(null), "{\"code\":\"" + CODE + "\",\"codeVerifier\":\"\"}");
 
       assertThat(gateway.calls).containsExactly("exchange:" + CODE + ":" + VERIFIER, "exchange:" + CODE + ":null", "exchange:" + CODE + ":null");
    }
@@ -183,7 +182,7 @@ public class AuthFacadeTest {
       for (final AuthFacade.Call call : Arrays.asList(
             call("1", OTHER, null, null), call("1", OTHER, "same-site", null), call("1", OTHER, "cross-site", null),
             call("1", null, null, null), call("1", "null", null, null), call("1", null, "same-site", null))) {
-         final AuthFacade.Answer answer = facade.exchangeCode(call, null, body);
+         final AuthFacade.Answer answer = facade.exchangeCode(call, body);
 
          assertThat(answer.getStatus()).isEqualTo(403);
          assertThat(code(answer)).isEqualTo("csrf_refused");
@@ -194,11 +193,11 @@ public class AuthFacadeTest {
    }
 
    @Test
-   public void exchangeWithBodyButWithoutCustomHeaderIsOldShapeAndRefused() {
-      // without the header the body is never read: no code in the query string means a bad request
-      final AuthFacade.Answer answer = facade.exchangeCode(oldShape(cookies.encode(session(REFRESH, true, NOW_S, NOW_S))), null, "{\"code\":\"" + CODE + "\"}");
+   public void exchangeWithoutCustomHeaderIsRefused() {
+      final AuthFacade.Answer answer = facade.exchangeCode(oldShape(cookies.encode(session(REFRESH, true, NOW_S, NOW_S))), "{\"code\":\"" + CODE + "\"}");
 
-      assertThat(answer.getStatus()).isEqualTo(400);
+      assertThat(answer.getStatus()).isEqualTo(403);
+      assertThat(code(answer)).isEqualTo("csrf_refused");
       assertThat(answer.getSetCookie()).isNull();
       assertThat(gateway.calls).isEmpty();
       assertThat(cookieReads).isZero();
@@ -207,8 +206,7 @@ public class AuthFacadeTest {
    @Test
    public void newShapeExchangeWithoutCodeIsBadRequest() {
       for (final String body : new String[] { null, "", "{}", "{\"code\":\"\"}", "{\"code\":null}", "{\"code\":{\"a\":1}}", "not json", "[\"" + CODE + "\"]", "{\"code\":\"" + CODE }) {
-         // a code in the query string is not used by the new shape
-         final AuthFacade.Answer answer = facade.exchangeCode(newShape(null), CODE, body);
+         final AuthFacade.Answer answer = facade.exchangeCode(newShape(null), body);
 
          assertThat(answer.getStatus()).as(String.valueOf(body)).isEqualTo(400);
          assertThat(code(answer)).isEqualTo("invalid_request");
@@ -222,7 +220,7 @@ public class AuthFacadeTest {
       gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
       final String oldCookie = cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 60));
 
-      final AuthFacade.Answer answer = facade.exchangeCode(newShape(oldCookie), null, "{\"code\":\"" + CODE + "\"}");
+      final AuthFacade.Answer answer = facade.exchangeCode(newShape(oldCookie), "{\"code\":\"" + CODE + "\"}");
 
       assertThat(answer.getStatus()).isEqualTo(200);
       assertThat(gateway.calls).containsExactly("exchange:" + CODE + ":null", "revoke:" + REFRESH);
@@ -237,13 +235,13 @@ public class AuthFacadeTest {
       final String oldCookie = cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 60));
 
       gateway.answers.add(new APIException(Map.of("error", "invalid_grant", "error_description", "Invalid authorization code"), 403));
-      final AuthFacade.Answer invalid = facade.exchangeCode(newShape(oldCookie), null, "{\"code\":\"" + CODE + "\"}");
+      final AuthFacade.Answer invalid = facade.exchangeCode(newShape(oldCookie), "{\"code\":\"" + CODE + "\"}");
       assertThat(invalid.getStatus()).isEqualTo(400);
       assertThat(code(invalid)).isEqualTo("exchange_failed");
       assertThat(invalid.getSetCookie()).isNull();
 
       gateway.answers.add(new Auth0Exception("Failed to execute request", new SocketTimeoutException("timeout")));
-      final AuthFacade.Answer unavailable = facade.exchangeCode(newShape(oldCookie), null, "{\"code\":\"" + CODE + "\"}");
+      final AuthFacade.Answer unavailable = facade.exchangeCode(newShape(oldCookie), "{\"code\":\"" + CODE + "\"}");
       assertThat(unavailable.getStatus()).isEqualTo(503);
       assertThat(code(unavailable)).isEqualTo("upstream_unavailable");
       assertThat(unavailable.getSetCookie()).isNull();
@@ -255,13 +253,13 @@ public class AuthFacadeTest {
    public void exchangeSucceedsEvenWhenOldTokenCannotBeRevokedOrRead() {
       gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
       gateway.answers.add(new Auth0Exception("Failed to execute request", new IOException("connection reset")));
-      final AuthFacade.Answer revokeFailed = facade.exchangeCode(newShape(cookies.encode(session(REFRESH, false, NOW_S, NOW_S))), null, "{\"code\":\"" + CODE + "\"}");
+      final AuthFacade.Answer revokeFailed = facade.exchangeCode(newShape(cookies.encode(session(REFRESH, false, NOW_S, NOW_S))), "{\"code\":\"" + CODE + "\"}");
       assertThat(revokeFailed.getStatus()).isEqualTo(200);
       assertThat(session(revokeFailed).getRefreshToken()).isEqualTo(REFRESH_2);
 
       gateway.calls.clear();
       gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
-      final AuthFacade.Answer unreadable = facade.exchangeCode(newShape("v1.garbage"), null, "{\"code\":\"" + CODE + "\"}");
+      final AuthFacade.Answer unreadable = facade.exchangeCode(newShape("v1.garbage"), "{\"code\":\"" + CODE + "\"}");
       assertThat(unreadable.getStatus()).isEqualTo(200);
       assertThat(gateway.calls).containsExactly("exchange:" + CODE + ":null");
    }
@@ -270,7 +268,7 @@ public class AuthFacadeTest {
    public void exchangeDoesNotRevokeTheTokenItJustGot() {
       gateway.answers.add(tokens(ACCESS_2, REFRESH));
 
-      facade.exchangeCode(newShape(cookies.encode(session(REFRESH, false, NOW_S, NOW_S))), null, "{\"code\":\"" + CODE + "\"}");
+      facade.exchangeCode(newShape(cookies.encode(session(REFRESH, false, NOW_S, NOW_S))), "{\"code\":\"" + CODE + "\"}");
 
       assertThat(gateway.calls).containsExactly("exchange:" + CODE + ":null");
    }
@@ -279,7 +277,7 @@ public class AuthFacadeTest {
    public void exchangeWithoutRefreshTokenFromAuth0SetsNoCookie() {
       gateway.answers.add(tokens(ACCESS, null));
 
-      final AuthFacade.Answer answer = facade.exchangeCode(newShape(null), null, "{\"code\":\"" + CODE + "\"}");
+      final AuthFacade.Answer answer = facade.exchangeCode(newShape(null), "{\"code\":\"" + CODE + "\"}");
 
       assertThat(answer.getStatus()).isEqualTo(500);
       assertThat(code(answer)).isEqualTo("no_refresh_token");
@@ -359,7 +357,7 @@ public class AuthFacadeTest {
          gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
          final String cookie = cookies.encode(session(REFRESH, persistent, NOW_S - 3 * DAY, NOW_S - 300));
 
-         final AuthFacade.Answer answer = facade.refresh(newShape(cookie), null);
+         final AuthFacade.Answer answer = facade.refresh(newShape(cookie));
 
          assertThat(answer.getStatus()).isEqualTo(200);
          final SessionTokenResponse body = (SessionTokenResponse) answer.getEntity();
@@ -388,7 +386,7 @@ public class AuthFacadeTest {
    public void refreshKeepsTheTokenWhenAuth0DoesNotRotate() {
       gateway.answers.add(tokens(ACCESS_2, null));
 
-      final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300))), null);
+      final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300))));
 
       assertThat(answer.getStatus()).isEqualTo(200);
       assertThat(session(answer).getRefreshToken()).isEqualTo(REFRESH);
@@ -398,22 +396,13 @@ public class AuthFacadeTest {
    @Test
    public void refreshWithoutCookieIsNoSessionWithoutAuth0Call() {
       for (final String cookie : new String[] { null, "" }) {
-         final AuthFacade.Answer answer = facade.refresh(newShape(cookie), null);
+         final AuthFacade.Answer answer = facade.refresh(newShape(cookie));
 
          assertThat(answer.getStatus()).isEqualTo(401);
          assertThat(code(answer)).isEqualTo("no_session");
          assertThat(answer.getSetCookie()).isNull();
          assertThat(answer.isInvalidateSession()).isFalse();
       }
-      assertThat(gateway.calls).isEmpty();
-   }
-
-   @Test
-   public void refreshIgnoresTokenInQueryStringInNewShape() {
-      final AuthFacade.Answer answer = facade.refresh(newShape(null), LEGACY);
-
-      assertThat(answer.getStatus()).isEqualTo(401);
-      assertThat(code(answer)).isEqualTo("no_session");
       assertThat(gateway.calls).isEmpty();
    }
 
@@ -428,7 +417,7 @@ public class AuthFacadeTest {
       for (final Auth0Exception refusal : refusals) {
          gateway.answers.add(refusal);
 
-         final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300))), null);
+         final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300))));
 
          assertThat(answer.getStatus()).isEqualTo(401);
          assertThat(code(answer)).isEqualTo("session_invalid");
@@ -457,7 +446,7 @@ public class AuthFacadeTest {
       for (final Exception failure : failures) {
          gateway.answers.add(failure);
 
-         final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, false, NOW_S - DAY, NOW_S - 300))), null);
+         final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, false, NOW_S - DAY, NOW_S - 300))));
 
          assertThat(answer.getStatus()).as(String.valueOf(failure)).isEqualTo(503);
          assertThat(code(answer)).isEqualTo("upstream_unavailable");
@@ -474,7 +463,7 @@ public class AuthFacadeTest {
       for (final AuthFacade.Call call : Arrays.asList(
             call("1", OTHER, null, cookie), call("1", OTHER, "same-site", cookie), call("1", OTHER, "cross-site", cookie),
             call("1", null, null, cookie), call("1", null, "none", cookie), call("1", "null", "cross-site", cookie))) {
-         final AuthFacade.Answer answer = facade.refresh(call, null);
+         final AuthFacade.Answer answer = facade.refresh(call);
 
          assertThat(answer.getStatus()).isEqualTo(403);
          assertThat(code(answer)).isEqualTo("csrf_refused");
@@ -488,10 +477,10 @@ public class AuthFacadeTest {
    public void cookieDrivenRefreshWithoutCustomHeaderNeverUsesTheCookie() {
       final String cookie = cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300));
 
-      // without the header it is the old shape, which has no token here
-      final AuthFacade.Answer answer = facade.refresh(call(null, APP, "same-origin", cookie), null);
+      final AuthFacade.Answer answer = facade.refresh(call(null, APP, "same-origin", cookie));
 
-      assertThat(answer.getStatus()).isEqualTo(400);
+      assertThat(answer.getStatus()).isEqualTo(403);
+      assertThat(code(answer)).isEqualTo("csrf_refused");
       assertThat(answer.getSetCookie()).isNull();
       assertThat(String.valueOf(answer.getEntity())).doesNotContain(REFRESH);
       assertThat(gateway.calls).isEmpty();
@@ -504,8 +493,8 @@ public class AuthFacadeTest {
       gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
       final String cookie = cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300));
 
-      assertThat(facade.refresh(call("1", "http://localhost:7000", "same-site", cookie), null).getStatus()).isEqualTo(200);
-      assertThat(facade.refresh(call("1", null, "same-origin", cookie), null).getStatus()).isEqualTo(200);
+      assertThat(facade.refresh(call("1", "http://localhost:7000", "same-site", cookie)).getStatus()).isEqualTo(200);
+      assertThat(facade.refresh(call("1", null, "same-origin", cookie)).getStatus()).isEqualTo(200);
    }
 
    @Test
@@ -520,7 +509,7 @@ public class AuthFacadeTest {
             "v1.garbage", "garbage", REFRESH, "x".repeat(8000));
 
       for (final String value : values) {
-         final AuthFacade.Answer answer = facade.refresh(newShape(value), null);
+         final AuthFacade.Answer answer = facade.refresh(newShape(value));
 
          assertThat(answer.getStatus()).isEqualTo(401);
          assertThat(code(answer)).isEqualTo("session_invalid");
@@ -534,7 +523,7 @@ public class AuthFacadeTest {
       // 30 minutes of inactivity plus the lifetime of the access token issued by the last refresh
       final long limit = 30 * 60 + EXPIRES_IN;
 
-      final AuthFacade.Answer inactive = facade.refresh(newShape(cookies.encode(session(REFRESH, false, NOW_S - DAY, NOW_S - limit - 1))), null);
+      final AuthFacade.Answer inactive = facade.refresh(newShape(cookies.encode(session(REFRESH, false, NOW_S - DAY, NOW_S - limit - 1))));
       assertThat(inactive.getStatus()).isEqualTo(401);
       assertThat(code(inactive)).isEqualTo("session_invalid");
       assertThat(maxAge(inactive.getSetCookie())).isZero();
@@ -543,13 +532,13 @@ public class AuthFacadeTest {
 
       gateway.calls.clear();
       gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
-      final AuthFacade.Answer persistent = facade.refresh(newShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - limit - 1))), null);
+      final AuthFacade.Answer persistent = facade.refresh(newShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - limit - 1))));
       assertThat(persistent.getStatus()).isEqualTo(200);
       assertThat(gateway.calls).containsExactly("refresh:" + REFRESH);
 
       gateway.calls.clear();
       gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
-      final AuthFacade.Answer active = facade.refresh(newShape(cookies.encode(session(REFRESH, false, NOW_S - DAY, NOW_S - limit))), null);
+      final AuthFacade.Answer active = facade.refresh(newShape(cookies.encode(session(REFRESH, false, NOW_S - DAY, NOW_S - limit))));
       assertThat(active.getStatus()).isEqualTo(200);
       assertThat(session(active).isPersistent()).isFalse();
    }
@@ -558,7 +547,7 @@ public class AuthFacadeTest {
    public void inactiveSessionIsInvalidEvenWhenItsTokenCannotBeRevoked() {
       gateway.answers.add(new Auth0Exception("Failed to execute request", new IOException("connection refused")));
 
-      final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, false, NOW_S - DAY, NOW_S - 3 * 60 * 60))), null);
+      final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, false, NOW_S - DAY, NOW_S - 3 * 60 * 60))));
 
       assertThat(answer.getStatus()).isEqualTo(401);
       assertThat(code(answer)).isEqualTo("session_invalid");
@@ -568,7 +557,7 @@ public class AuthFacadeTest {
    @Test
    public void sessionPastAbsoluteLifetimeIsInvalid() {
       for (final boolean persistent : new boolean[] { true, false }) {
-         final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, persistent, NOW_S - 30 * DAY, NOW_S - 60))), null);
+         final AuthFacade.Answer answer = facade.refresh(newShape(cookies.encode(session(REFRESH, persistent, NOW_S - 30 * DAY, NOW_S - 60))));
 
          assertThat(answer.getStatus()).isEqualTo(401);
          assertThat(code(answer)).isEqualTo("session_invalid");
@@ -691,93 +680,28 @@ public class AuthFacadeTest {
       assertThat(answer.isInvalidateSession()).isFalse();
    }
 
-   // ---- old shapes
+   // ---- no refresh token outside the cookie
 
    @Test
-   public void oldShapeRefreshReturnsOldBodyWithRefreshTokenAndSetsNoCookie() throws Exception {
+   public void noAnswerHasPlaceForRefreshToken() throws Exception {
+      final String cookie = cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300));
+      gateway.answers.add(tokens(ACCESS, REFRESH));
       gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
 
-      final AuthFacade.Answer answer = facade.refresh(oldShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300))), LEGACY);
+      final List<AuthFacade.Answer> answers = Arrays.asList(
+            facade.exchangeCode(newShape(null), "{\"code\":\"" + CODE + "\"}"),
+            facade.refresh(newShape(cookie)),
+            facade.sessionType(newShape(cookie), "{\"persistent\":false}"),
+            facade.logout(newShape(cookie)),
+            facade.revokeLegacy(newShape(null), "{\"token\":\"" + LEGACY + "\"}"),
+            facade.refresh(oldShape(cookie)),
+            facade.exchangeCode(oldShape(cookie), "{\"code\":\"" + CODE + "\"}"));
 
-      assertThat(answer.getStatus()).isEqualTo(200);
-      assertThat(answer.getEntity()).isInstanceOf(TokenResponse.class);
-      final TokenResponse body = (TokenResponse) answer.getEntity();
-      assertThat(body.getAccessToken()).isEqualTo(ACCESS_2);
-      assertThat(body.getRefreshToken()).isEqualTo(REFRESH_2);
-      assertThat(body.getTokenType()).isEqualTo("Bearer");
-      assertThat(body.getExpiresIn()).isEqualTo(EXPIRES_IN);
-      assertThat(new ObjectMapper().readTree(new ObjectMapper().writeValueAsString(body)).fieldNames()).toIterable()
-                                                                                                      .containsExactlyInAnyOrder("accessToken", "refreshToken", "tokenType", "expiresIn");
-      assertThat(answer.getSetCookie()).isNull();
-      assertThat(answer.isInvalidateSession()).isFalse();
-      assertThat(gateway.calls).containsExactly("refresh:" + LEGACY);
-      assertThat(cookieReads).isZero();
-   }
+      for (final AuthFacade.Answer answer : answers) {
+         final String body = answer.getEntity() == null ? "" : new ObjectMapper().writeValueAsString(answer.getEntity());
 
-   @Test
-   public void oldShapeExchangeReturnsOldBodyWithRefreshTokenAndSetsNoCookie() {
-      gateway.answers.add(tokens(ACCESS, REFRESH));
-
-      // the old user interface posts an empty object
-      final AuthFacade.Answer answer = facade.exchangeCode(oldShape(null), CODE, "{}");
-
-      assertThat(answer.getStatus()).isEqualTo(200);
-      final TokenResponse body = (TokenResponse) answer.getEntity();
-      assertThat(body.getAccessToken()).isEqualTo(ACCESS);
-      assertThat(body.getRefreshToken()).isEqualTo(REFRESH);
-      assertThat(body.getExpiresIn()).isEqualTo(EXPIRES_IN);
-      assertThat(answer.getSetCookie()).isNull();
-      assertThat(gateway.calls).containsExactly("exchange:" + CODE + ":null");
-      assertThat(cookieReads).isZero();
-   }
-
-   @Test
-   public void oldShapeRefreshWithValidCookieAndEmptyTokenIsBadRequest() {
-      final String cookie = cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300));
-
-      for (final String token : new String[] { "", null }) {
-         final AuthFacade.Answer answer = facade.refresh(oldShape(cookie), token);
-
-         assertThat(answer.getStatus()).isEqualTo(400);
-         assertThat(answer.getEntity()).isNotInstanceOf(TokenResponse.class);
-         assertThat(String.valueOf(answer.getEntity())).doesNotContain(REFRESH);
-         assertThat(answer.getSetCookie()).isNull();
+         assertThat(body).doesNotContain(REFRESH).doesNotContain(REFRESH_2).doesNotContain(LEGACY).doesNotContainIgnoringCase("refresh");
       }
-      assertThat(gateway.calls).isEmpty();
-      assertThat(cookieReads).isZero();
-   }
-
-   @Test
-   public void oldShapeExchangeWithoutCodeIsBadRequest() {
-      for (final String code : new String[] { "", null }) {
-         final AuthFacade.Answer answer = facade.exchangeCode(oldShape(null), code, "{}");
-
-         assertThat(answer.getStatus()).isEqualTo(400);
-         assertThat(answer.getSetCookie()).isNull();
-      }
-      assertThat(gateway.calls).isEmpty();
-   }
-
-   @Test
-   public void oldShapeFailuresAreBadRequestsWithoutAnyPartOfCodeOrToken() {
-      gateway.answers.add(new APIException(Map.of("error", "invalid_grant", "error_description", "Invalid authorization code"), 403));
-      final AuthFacade.Answer exchange = facade.exchangeCode(oldShape(null), CODE, null);
-      assertThat(exchange.getStatus()).isEqualTo(400);
-      assertThat(String.valueOf(exchange.getEntity())).doesNotContain(CODE.substring(CODE.length() - 3)).isEqualTo("Unable to exchange code.");
-
-      gateway.answers.add(new Auth0Exception("Failed to execute request", new IOException("connection refused")));
-      final AuthFacade.Answer refresh = facade.refresh(oldShape(null), LEGACY);
-      assertThat(refresh.getStatus()).isEqualTo(400);
-      assertThat(String.valueOf(refresh.getEntity())).doesNotContain(LEGACY.substring(LEGACY.length() - 3)).isEqualTo("Unable to refresh token.");
-
-      // short values used to break the message
-      gateway.answers.add(new APIException(Map.of("error", "invalid_grant"), 403));
-      assertThat(facade.exchangeCode(oldShape(null), "ab", null).getStatus()).isEqualTo(400);
-      gateway.answers.add(new APIException(Map.of("error", "invalid_grant"), 403));
-      assertThat(facade.refresh(oldShape(null), "x").getStatus()).isEqualTo(400);
-
-      assertThat(exchange.getSetCookie()).isNull();
-      assertThat(refresh.getSetCookie()).isNull();
    }
 
    // ---- missing signing key
@@ -789,9 +713,9 @@ public class AuthFacadeTest {
       final String cookie = cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300));
 
       final List<AuthFacade.Answer> answers = Arrays.asList(
-            facade.exchangeCode(newShape(null), null, "{\"code\":\"" + CODE + "\"}"),
-            facade.refresh(newShape(cookie), null),
-            facade.refresh(newShape(null), null),
+            facade.exchangeCode(newShape(null), "{\"code\":\"" + CODE + "\"}"),
+            facade.refresh(newShape(cookie)),
+            facade.refresh(newShape(null)),
             facade.sessionType(newShape(cookie), "{\"persistent\":true}"),
             facade.logout(newShape(cookie)));
 
@@ -810,14 +734,10 @@ public class AuthFacadeTest {
    public void withoutSigningKeyRequestsWithoutCookieStillWork() throws Exception {
       when(configuration.get("signing_secret")).thenReturn("");
       startNode();
-      gateway.answers.add(tokens(ACCESS, REFRESH));
-      gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
 
-      assertThat(facade.exchangeCode(oldShape(null), CODE, null).getStatus()).isEqualTo(200);
-      assertThat(facade.refresh(oldShape(null), LEGACY).getStatus()).isEqualTo(200);
       assertThat(facade.revokeLegacy(newShape(null), "{\"token\":\"" + LEGACY + "\"}").getStatus()).isEqualTo(204);
       // the CSRF refusal does not depend on the key
-      assertThat(facade.refresh(call("1", OTHER, null, null), null).getStatus()).isEqualTo(403);
+      assertThat(facade.refresh(call("1", OTHER, null, null)).getStatus()).isEqualTo(403);
    }
 
    // ---- events
@@ -827,47 +747,35 @@ public class AuthFacadeTest {
       final String cookie = cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300));
 
       gateway.answers.add(tokens(ACCESS, REFRESH));
-      facade.exchangeCode(newShape(null), null, "{\"code\":\"" + CODE + "\",\"codeVerifier\":\"" + VERIFIER + "\"}");
+      facade.exchangeCode(newShape(null), "{\"code\":\"" + CODE + "\",\"codeVerifier\":\"" + VERIFIER + "\"}");
       assertEvent("exchange-code", "new", "ok", 200);
 
-      gateway.answers.add(tokens(ACCESS, REFRESH));
-      facade.exchangeCode(oldShape(null), CODE, null);
-      assertEvent("exchange-code", "old", "ok", 200);
-
-      facade.exchangeCode(oldShape(null), null, null);
-      assertEvent("exchange-code", "old", "bad_request", 400);
+      facade.exchangeCode(oldShape(null), "{\"code\":\"" + CODE + "\"}");
+      assertEvent("exchange-code", "old", "csrf_refused", 403);
 
       gateway.answers.add(new APIException(Map.of("error", "invalid_grant"), 403));
-      facade.exchangeCode(newShape(null), null, "{\"code\":\"" + CODE + "\"}");
+      facade.exchangeCode(newShape(null), "{\"code\":\"" + CODE + "\"}");
       assertEvent("exchange-code", "new", "exchange_failed", 400);
 
       gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
-      facade.refresh(newShape(cookie), null);
+      facade.refresh(newShape(cookie));
       assertEvent("refresh", "new", "ok", 200);
 
-      facade.refresh(newShape(null), null);
+      facade.refresh(newShape(null));
       assertEvent("refresh", "new", "no_session", 401);
 
-      facade.refresh(newShape("v1.garbage"), null);
+      facade.refresh(newShape("v1.garbage"));
       assertEvent("refresh", "new", "session_invalid", 401);
 
       gateway.answers.add(new APIException(Map.of("error", "server_error"), 500));
-      facade.refresh(newShape(cookie), null);
+      facade.refresh(newShape(cookie));
       assertEvent("refresh", "new", "upstream_unavailable", 503);
 
-      facade.refresh(call("1", OTHER, "cross-site", cookie), null);
+      facade.refresh(call("1", OTHER, "cross-site", cookie));
       assertEvent("refresh", "new", "csrf_refused", 403);
 
-      gateway.answers.add(tokens(ACCESS_2, REFRESH_2));
-      facade.refresh(oldShape(cookie), LEGACY);
-      assertEvent("refresh", "old", "ok", 200);
-
-      gateway.answers.add(new APIException(Map.of("error", "invalid_grant"), 403));
-      facade.refresh(oldShape(cookie), LEGACY);
-      assertEvent("refresh", "old", "session_invalid", 400);
-
-      facade.refresh(oldShape(cookie), "");
-      assertEvent("refresh", "old", "bad_request", 400);
+      facade.refresh(oldShape(cookie));
+      assertEvent("refresh", "old", "csrf_refused", 403);
 
       facade.sessionType(newShape(cookie), "{\"persistent\":false}");
       assertEvent("session-type", "new", "ok", 200);
@@ -896,15 +804,15 @@ public class AuthFacadeTest {
 
    @Test
    public void eventCarriesSanitizedBuildOfTheUserInterface() {
-      facade.refresh(new AuthFacade.Call("1", APP, null, "2026.12.1-rc_1", this::readCookie), null);
+      facade.refresh(new AuthFacade.Call("1", APP, null, "2026.12.1-rc_1", this::readCookie));
       assertThat(events().get(0)).contains("build=2026.12.1-rc_1");
 
       logLines.clear();
-      facade.refresh(new AuthFacade.Call("1", APP, null, null, this::readCookie), null);
+      facade.refresh(new AuthFacade.Call("1", APP, null, null, this::readCookie));
       assertThat(events().get(0)).contains("build=-");
 
       logLines.clear();
-      facade.refresh(new AuthFacade.Call("1", APP, null, "1\n" + "Auth event [forged] " + "x".repeat(200), this::readCookie), null);
+      facade.refresh(new AuthFacade.Call("1", APP, null, "1\n" + "Auth event [forged] " + "x".repeat(200), this::readCookie));
       assertThat(events()).hasSize(1);
       assertThat(logLines).allSatisfy(line -> assertThat(line).doesNotContain("\n").doesNotContain("forged]").hasSizeLessThan(200));
    }
@@ -914,7 +822,7 @@ public class AuthFacadeTest {
       // whatever an exception says, it does not get into the log
       gateway.answers.add(new Auth0Exception("Request with token " + REFRESH + " failed", new IOException(REFRESH)));
 
-      facade.refresh(newShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300))), null);
+      facade.refresh(newShape(cookies.encode(session(REFRESH, true, NOW_S - DAY, NOW_S - 300))));
 
       assertThat(String.join("\n", logLines)).doesNotContain(REFRESH);
    }

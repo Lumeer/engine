@@ -30,7 +30,6 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
@@ -54,14 +53,14 @@ public class AuthService extends AbstractService {
 
    @POST
    @Path("exchange-code")
-   public Response exchangeCode(@QueryParam("code") final String code, final String body) {
-      return response(authFacade.exchangeCode(call(), code, body));
+   public Response exchangeCode(final String body) {
+      return response(authFacade.exchangeCode(call(), body));
    }
 
    @POST
    @Path("refresh")
-   public Response refreshToken(@QueryParam("token") final String token) {
-      return response(authFacade.refresh(call(), token));
+   public Response refreshToken() {
+      return response(authFacade.refresh(call()));
    }
 
    @POST
@@ -113,7 +112,7 @@ public class AuthService extends AbstractService {
 
       final Response.ResponseBuilder builder = Response.status(answer.getStatus());
       if (answer.getEntity() != null) {
-         builder.entity(answer.getEntity()).type(answer.getEntity() instanceof String ? MediaType.TEXT_PLAIN : MediaType.APPLICATION_JSON);
+         builder.entity(answer.getEntity()).type(MediaType.APPLICATION_JSON);
       }
       if (answer.getSetCookie() != null) {
          // written by hand, the cookie API of JAX-RS has no SameSite
