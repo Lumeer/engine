@@ -1242,11 +1242,24 @@ public class LumeerBridge {
    }
 
    private Value filterValue(final Object o) {
+      return Value.asValue(scriptValue(o));
+   }
+
+   /**
+    * Decimal numbers reach scripts as script numbers, also inside lists: the sandbox gives scripts neither the text
+    * nor the value of a BigDecimal.
+    */
+   private static Object scriptValue(final Object o) {
       if (o instanceof BigDecimal bd) {
-         return Value.asValue(bd.doubleValue());
+         return bd.doubleValue();
+      }
+      if (o instanceof List<?> list && list.stream().anyMatch(item -> item instanceof BigDecimal || item instanceof List)) {
+         final List<Object> converted = new ArrayList<>(list.size());
+         list.forEach(item -> converted.add(scriptValue(item)));
+         return converted;
       }
 
-      return Value.asValue(o);
+      return o;
    }
 
    /** The attribute value of a link, or the list of attribute values of an array of links. */
