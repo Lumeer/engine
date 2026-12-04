@@ -756,12 +756,12 @@ public class LumeerBridge {
 
       if (replacements.hasArrayElements()) {
          for (int i = 0; i < replacements.getArraySize(); i++) {
-            addTemplatePart(patterns, splitter, replacements.getArrayElement(i).toString());
+            addTemplatePart(patterns, splitter, templatePart(replacements.getArrayElement(i)));
          }
       } else if (replacements.hasMembers()) {
          replacements.getMemberKeys().stream().filter(key -> replacements.getMember(key) != null).forEach(key -> addTemplatePart(patterns, splitter, replacements.getMember(key).asString()));
       } else {
-         addTemplatePart(patterns, splitter, replacements.toString());
+         addTemplatePart(patterns, splitter, templatePart(replacements));
       }
 
       try {
@@ -770,6 +770,11 @@ public class LumeerBridge {
          cause = e;
          throw e;
       }
+   }
+
+   /** The text of a replacement: toString() of a script string gives the name of its class in the sandbox, not its text. */
+   private static String templatePart(final Value value) {
+      return value.isString() ? value.asString() : value.toString();
    }
 
    private void addTemplatePart(final Map<String, Object> patterns, final String splitter, final String item) {
