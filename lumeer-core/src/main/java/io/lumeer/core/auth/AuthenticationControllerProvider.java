@@ -22,7 +22,6 @@ import com.auth0.AuthenticationController;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.JWTVerifier;
 import com.auth0.jwt.algorithms.Algorithm;
-import com.auth0.jwt.interfaces.Verification;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 import org.json.simple.parser.JSONParser;
@@ -36,12 +35,14 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.UnsupportedEncodingException;
 import java.net.URI;
-import java.net.URL;
+import java.net.URLConnection;
 import java.nio.charset.Charset;
 import java.security.GeneralSecurityException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.RSAPublicKey;
+import java.util.HashMap;
+import java.util.Map;
 import jakarta.servlet.ServletConfig;
 
 public abstract class AuthenticationControllerProvider {
@@ -64,7 +65,11 @@ public abstract class AuthenticationControllerProvider {
    }
 
    private static JSONObject readJsonFromUrl(String url) throws IOException, ParseException {
-      final InputStream is = URI.create(url).toURL().openStream();
+      // requests wait for the keys, an identity provider that does not answer must not hold them for long
+      final URLConnection connection = URI.create(url).toURL().openConnection();
+      connection.setConnectTimeout(5_000);
+      connection.setReadTimeout(5_000);
+      final InputStream is = connection.getInputStream();
       try {
          final BufferedReader rd = new BufferedReader(new InputStreamReader(is, Charset.forName("UTF-8")));
          final String jsonText = readAll(rd);
@@ -82,30 +87,79 @@ public abstract class AuthenticationControllerProvider {
       return (RSAPublicKey) cer.getPublicKey();
    }
 
+   /**
+    * Creates the verifier of the tokens issued by the identity provider of the given domain.
+    * A token is accepted only when it was issued by that domain and signed with the key its header names.
+    * The keys are read when the first token comes, a failure to read them is tried again later.
+    */
    protected static JWTVerifier getVerifier(final String domain) {
-      try {
-         final String pem = (String) ((JSONArray) ((JSONObject) ((JSONArray) AuthenticationControllerProvider.readJsonFromUrl("https://" + domain + "/.well-known/jwks.json")
-                                                                                                             .get("keys"))
-               .get(0))
-               .get("x5c")).get(0);
-
-         final StringBuilder sb = new StringBuilder("-----BEGIN CERTIFICATE-----\n");
-         int i = 0;
-         while (i < pem.length()) {
-            sb.append(pem, i, Math.min(i + 64, pem.length()));
-            sb.append("\n");
-            i += 64;
-         }
-         sb.append("-----END CERTIFICATE-----");
-         final String pemN = sb.toString();
-
-         final RSAPublicKey pubKey = AuthenticationControllerProvider.getPublicKeyFromCertificate(pemN);
-         final Verification verification = JWT.require(Algorithm.RSA256(pubKey, null));
-         final JWTVerifier verifier = verification.acceptLeeway(60).build(); // tolerate clock skew with Auth0 for exp, iat and nbf
-         return verifier;
-      } catch (Exception e) {
-         e.printStackTrace();
+      if (domain == null || domain.trim().isEmpty()) {
          return null;
       }
+
+      final String issuer = issuer(domain);
+      final Auth0KeyProvider keyProvider = new Auth0KeyProvider(() -> readKeys(readJsonFromUrl(issuer + ".well-known/jwks.json")));
+
+      return JWT.require(Algorithm.RSA256(keyProvider))
+                .withIssuer(issuer)
+                .acceptLeeway(60) // tolerate clock skew with Auth0 for exp, iat and nbf
+                .build();
+   }
+
+   /**
+    * @return the issuer in the tokens of the given domain: https://domain/
+    */
+   static String issuer(final String domain) {
+      String host = domain.trim();
+      if (host.startsWith("https://")) {
+         host = host.substring("https://".length());
+      }
+      while (host.endsWith("/")) {
+         host = host.substring(0, host.length() - 1);
+      }
+      return "https://" + host + "/";
+   }
+
+   /**
+    * @param jwks
+    *       the published key set of the identity provider.
+    * @return the RSA signing keys of the set by their key id, a key that cannot be read is left out.
+    */
+   static Map<String, RSAPublicKey> readKeys(final JSONObject jwks) {
+      final Map<String, RSAPublicKey> keys = new HashMap<>();
+      final Object published = jwks == null ? null : jwks.get("keys");
+      if (!(published instanceof JSONArray)) {
+         return keys;
+      }
+
+      for (final Object entry : (JSONArray) published) {
+         try {
+            final JSONObject key = (JSONObject) entry;
+            final Object keyId = key.get("kid");
+            final Object use = key.get("use");
+            final Object certificates = key.get("x5c");
+            if (!(keyId instanceof String) || !"RSA".equals(key.get("kty")) || (use != null && !"sig".equals(use))
+                  || !(certificates instanceof JSONArray) || ((JSONArray) certificates).isEmpty()) {
+               continue;
+            }
+            keys.put((String) keyId, getPublicKeyFromCertificate(toPem((String) ((JSONArray) certificates).get(0))));
+         } catch (Exception e) {
+            // the other keys of the set can still be used
+         }
+      }
+
+      return keys;
+   }
+
+   private static String toPem(final String certificate) {
+      final StringBuilder sb = new StringBuilder("-----BEGIN CERTIFICATE-----\n");
+      int i = 0;
+      while (i < certificate.length()) {
+         sb.append(certificate, i, Math.min(i + 64, certificate.length()));
+         sb.append("\n");
+         i += 64;
+      }
+      sb.append("-----END CERTIFICATE-----");
+      return sb.toString();
    }
 }

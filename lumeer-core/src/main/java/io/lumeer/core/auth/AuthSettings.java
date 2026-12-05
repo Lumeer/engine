@@ -28,7 +28,7 @@ import jakarta.inject.Inject;
 
 /**
  * The security settings of the browser access that are the same for all requests and sessions of the node:
- * the CORS allow-list and the cookie of the login session. Built once, when first needed.
+ * the CORS allow-list, the cookie of the login session and the accepted audiences of access tokens. Built once, when first needed.
  */
 @ApplicationScoped
 public class AuthSettings {
@@ -39,6 +39,7 @@ public class AuthSettings {
 
    private CorsPolicy corsPolicy;
    private RefreshCookie refreshCookie;
+   private TokenAudiences tokenAudiences;
    private final AtomicBoolean missingKeyReported = new AtomicBoolean(false);
 
    public AuthSettings() {
@@ -58,6 +59,7 @@ public class AuthSettings {
             Optional.ofNullable(configurationProducer.get(CorsPolicy.ALLOWED_ORIGINS_KEY)),
             Optional.ofNullable(configurationProducer.get(CorsPolicy.ENFORCE_KEY)));
       refreshCookie = RefreshCookie.fromConfiguration(configurationProducer);
+      tokenAudiences = TokenAudiences.fromConfiguration(Optional.ofNullable(configurationProducer.get(TokenAudiences.AUDIENCES_KEY)));
    }
 
    /**
@@ -72,6 +74,13 @@ public class AuthSettings {
     */
    public RefreshCookie getRefreshCookie() {
       return refreshCookie;
+   }
+
+   /**
+    * @return the audiences an access token must be issued for.
+    */
+   public TokenAudiences getTokenAudiences() {
+      return tokenAudiences;
    }
 
    /**
