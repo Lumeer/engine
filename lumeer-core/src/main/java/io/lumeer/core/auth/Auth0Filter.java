@@ -103,6 +103,9 @@ public class Auth0Filter implements Filter {
    @Inject
    private UserAuth0Utils userAuth0Utils;
 
+   @Inject
+   private AuthSettings authSettings;
+
    private FilterConfig filterConfig;
 
    private Map<String, AuthenticatedUser.AuthUserInfo> authUserCache = new ConcurrentHashMap<>();
@@ -247,6 +250,12 @@ public class Auth0Filter implements Filter {
             return;
          }
 
+         // the token was issued for another API of the identity provider
+         if (!authSettings.getTokenAudiences().accepts(jwt.getAudience())) {
+            res.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+            return;
+         }
+
          // the token is expired
          if (Instant.now().isAfter(jwt.getExpiresAt().toInstant())) {
             res.sendError(HttpServletResponse.SC_UNAUTHORIZED);
@@ -267,7 +276,9 @@ public class Auth0Filter implements Filter {
 
                   // what is known about the user from another token of theirs is as good as a new answer,
                   // as long as it is not older than an answer kept for a single token may get
-                  final KnownIdentity known = knownIdentity(jwt.getSubject());
+                  // but only for a token the identity provider would answer for: one issued for another API
+                  // has no access to the user's profile and must not get it from here
+                  final KnownIdentity known = givesAccessToProfile(jwt) ? knownIdentity(jwt.getSubject()) : null;
                   if (known != null) {
                      newAuthUserInfo.user = known.toUser();
                   }
@@ -470,6 +481,12 @@ public class Auth0Filter implements Filter {
       } catch (Auth0Exception e) {
          res.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, e.getLocalizedMessage());
       }
+   }
+
+   // the identity provider adds the audience of its profile endpoint to the tokens it answers that endpoint for
+   static boolean givesAccessToProfile(final DecodedJWT jwt) {
+      final String issuer = jwt.getIssuer();
+      return issuer != null && jwt.getAudience() != null && jwt.getAudience().contains(issuer + "userinfo");
    }
 
    private KnownIdentity knownIdentity(final String subject) {

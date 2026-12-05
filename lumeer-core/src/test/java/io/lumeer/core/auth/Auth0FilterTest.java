@@ -38,6 +38,7 @@ import io.lumeer.core.facade.SentryFacade;
 import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
 import io.lumeer.storage.api.dao.UserDao;
 
+import com.auth0.exception.Auth0Exception;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,6 +73,9 @@ public class Auth0FilterTest {
    private static final String SECRET = "test-secret";
    private static final String AUTH_ID = "auth0|new-identity";
    private static final String EMAIL = "victim@lumeer.io";
+   private static final String ISSUER = "https://lumeer.test/";
+   private static final String API = "https://app.lumeer.test/";
+   private static final String PROFILE = ISSUER + "userinfo";
 
    private Auth0Filter filter;
    private AuthenticatedUser authenticatedUser;
@@ -118,7 +122,10 @@ public class Auth0FilterTest {
       set(target, "requestSigner", mock(RequestSigner.class));
       set(target, "userAuth0Utils", userAuth0Utils);
       set(target, "skipSecurity", false);
-      set(target, "verifier", JWT.require(Algorithm.HMAC256(SECRET)).build());
+      set(target, "verifier", JWT.require(Algorithm.HMAC256(SECRET)).withIssuer(ISSUER).build());
+      final DefaultConfigurationProducer configuration = mock(DefaultConfigurationProducer.class);
+      when(configuration.get(TokenAudiences.AUDIENCES_KEY)).thenReturn(API + ", https://engine.lumeer.test/lumeer-engine");
+      set(target, "authSettings", new AuthSettings(configuration));
       final FilterConfig filterConfig = mock(FilterConfig.class);
       when(filterConfig.getServletContext()).thenReturn(mock(ServletContext.class));
       set(target, "filterConfig", filterConfig);
@@ -129,7 +136,7 @@ public class Auth0FilterTest {
       identity.setEmailVerified(false);
       doReturn(identity).when(filter).getUserInfo(anyString());
 
-      token = JWT.create().withSubject(AUTH_ID).withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+      token = JWT.create().withIssuer(ISSUER).withAudience(API, PROFILE).withSubject(AUTH_ID).withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
    }
 
    @Test
@@ -223,11 +230,77 @@ public class Auth0FilterTest {
       doReturn(verifiedIdentity()).when(filter).getUserInfo(anyString());
       filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
 
-      token = JWT.create().withSubject("auth0|somebody-else").withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+      token = JWT.create().withIssuer(ISSUER).withAudience(API, PROFILE).withSubject("auth0|somebody-else").withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
       session.set(new AuthenticatedUser.AuthUserInfo());
       filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
 
       verify(filter, times(2)).getUserInfo(anyString());
+   }
+
+   @Test
+   public void tokenOfAnotherIssuerIsRefused() throws Exception {
+      token = JWT.create().withIssuer("https://somebody-else.test/").withAudience(API, PROFILE).withSubject(AUTH_ID)
+                 .withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+
+      filter.doFilter(request("/organizations"), res, chain);
+
+      verify(res).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+      verify(chain, never()).doFilter(any(), any());
+      verify(filter, never()).getUserInfo(anyString());
+   }
+
+   @Test
+   public void tokenForAnotherApiIsRefused() throws Exception {
+      // signed by the same identity provider for the same user, but for another application
+      token = JWT.create().withIssuer(ISSUER).withAudience("https://other-api.test/", PROFILE).withSubject(AUTH_ID)
+                 .withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+
+      filter.doFilter(request("/organizations"), res, chain);
+
+      verify(res).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+      verify(chain, never()).doFilter(any(), any());
+      verify(filter, never()).getUserInfo(anyString());
+   }
+
+   @Test
+   public void tokenWithoutAudienceIsRefused() throws Exception {
+      token = JWT.create().withIssuer(ISSUER).withSubject(AUTH_ID).withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+
+      filter.doFilter(request("/organizations"), res, chain);
+
+      verify(res).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+      verify(chain, never()).doFilter(any(), any());
+   }
+
+   @Test
+   public void tokenOfTheLoginWithPasswordIsAccepted() throws Exception {
+      token = JWT.create().withIssuer(ISSUER).withAudience("https://engine.lumeer.test/lumeer-engine", PROFILE).withSubject(AUTH_ID)
+                 .withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      verify(chain).doFilter(any(), any());
+   }
+
+   @Test
+   public void knownIdentityIsNotGivenToTokenWithoutAccessToProfile() throws Exception {
+      setField(filter, "authSettings", new AuthSettings(mock(DefaultConfigurationProducer.class))); // audience not checked
+      doReturn(verifiedIdentity()).when(filter).getUserInfo(anyString());
+      filter.doFilter(request("/organizations"), mock(HttpServletResponse.class), chain);
+
+      // a token of the same user for another API, the identity provider does not answer for it
+      token = JWT.create().withIssuer(ISSUER).withAudience("https://other-api.test/").withSubject(AUTH_ID)
+                 .withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+      doThrow(new Auth0Exception("Unauthorized")).when(filter).getUserInfo(token);
+      session.set(new AuthenticatedUser.AuthUserInfo());
+      final HttpServletResponse res = mock(HttpServletResponse.class);
+      filter.doFilter(request("/organizations"), res, chain);
+
+      verify(res).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+      verify(chain, times(1)).doFilter(any(), any());
    }
 
    private static User verifiedIdentity() {
@@ -238,7 +311,7 @@ public class Auth0FilterTest {
    }
 
    private static String otherToken() {
-      return JWT.create().withSubject(AUTH_ID).withClaim("serial", 2).withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
+      return JWT.create().withIssuer(ISSUER).withAudience(API, PROFILE).withSubject(AUTH_ID).withClaim("serial", 2).withExpiresAt(Instant.now().plusSeconds(3600)).sign(Algorithm.HMAC256(SECRET));
    }
 
    @SuppressWarnings("unchecked")
