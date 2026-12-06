@@ -23,14 +23,22 @@ import io.lumeer.datafilters.model.ConditionValue
 import io.lumeer.datafilters.util.jsTruthy
 import io.lumeer.datafilters.util.toJsList
 
-private val TRUTHY_VALUES = setOf("true", "yes", "ja", "ano", "áno", "sí", "si", "sim", "да", "是", "はい", "vâng", "כן")
+/** Strings that are true (ignoring case) for Boolean values; the engine also stores them as true (AttributeConverter) */
+internal val BOOLEAN_TRUE_VALUES = setOf("true", "yes", "ja", "ano", "áno", "sí", "si", "sim", "да", "是", "はい", "vâng", "כן")
+
+/** Whether a task state value is "done" for a Boolean state attribute: "true" in any case, or one of [BOOLEAN_TRUE_VALUES] */
+fun isTruthyStateValue(value: Any?): Boolean {
+    if (value == null) return false
+    if (value.toString().equals("true", ignoreCase = true)) return true
+    return value is String && value in BOOLEAN_TRUE_VALUES
+}
 
 class BooleanDataValue(value: Any?) : DataValue {
 
     /** an array is true when all its items are truthy */
     val booleanValue: Boolean = when (val single = toJsList(value)?.all { jsTruthy(it) } ?: value) {
         true -> true
-        is String -> single.lowercase() in TRUTHY_VALUES
+        is String -> single.lowercase() in BOOLEAN_TRUE_VALUES
         else -> false
     }
 

@@ -19,51 +19,25 @@
 package io.lumeer.core.constraint;
 
 import io.lumeer.api.model.Attribute;
-import io.lumeer.api.model.ConstraintType;
 
-import java.util.ArrayList;
-import java.util.List;
-
+/**
+ * Creates the converters of stored values when an attribute constraint changes; the conversions are in data-filters
+ * (io.lumeer.datafilters.storage.AttributeConverter).
+ */
 public class ConstraintConverterFactory {
 
-   private List<ConstraintConverter> converters = new ArrayList<>();
+   private final ConstraintManager constraintManager;
+   private final String userLocale;
 
-   private ConstraintManager constraintManager;
-   private String userLocale;
-
-   public ConstraintConverterFactory(ConstraintManager constraintManager, String userLocale) {
+   public ConstraintConverterFactory(final ConstraintManager constraintManager, final String userLocale) {
       this.constraintManager = constraintManager;
       this.userLocale = userLocale;
-
-      registerConverter(new NoneOrSelectToSelectConverter());
-      registerConverter(new SelectToNoneConverter());
-      registerConverter(new NoneToColorConverter());
-      registerConverter(new NoneToDurationConverter());
-      registerConverter(new DurationToNoneConverter());
-      registerConverter(new NoneToDateConverter());
-      registerConverter(new DateToNoneConverter());
-      registerConverter(new NoneToPercentageConverter());
-      registerConverter(new NoneToBooleanConverter());
-      registerConverter(new AnyToFilesConverter());
-      registerConverter(new FilesToAnyConverter());
-      registerConverter(new UserToNoneConverter());
-      registerConverter(new NoneToUserConverter());
    }
 
+   /**
+    * @return The converter of values from the constraint of fromAttribute to the one of toAttribute, null when the values stay.
+    */
    public ConstraintConverter getConstraintConverter(final Attribute fromAttribute, final Attribute toAttribute) {
-      final ConstraintType fromType = fromAttribute != null && fromAttribute.getConstraint() != null ? fromAttribute.getConstraint().getType() : ConstraintType.None;
-      final ConstraintType toType = toAttribute != null && toAttribute.getConstraint() != null ? toAttribute.getConstraint().getType() : ConstraintType.None;
-
-      final ConstraintConverter converter = converters.stream().filter(c -> c.getFromTypes().contains(fromType) && c.getToTypes().contains(toType)).findFirst().orElse(null);
-
-      if (converter != null) {
-         converter.init(constraintManager, userLocale, fromAttribute, toAttribute);
-      }
-
-      return converter;
-   }
-
-   private void registerConverter(final ConstraintConverter constraintConverter) {
-      converters.add(constraintConverter);
+      return ConstraintValues.converter(constraintManager.getStorage(), userLocale, fromAttribute, toAttribute);
    }
 }

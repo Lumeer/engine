@@ -80,6 +80,45 @@ Release (by hand, like @lumeer/data-filters):
 2. `cd build/npm/package && npm publish` (needs an npm account with access to the @lumeer scope)
 3. update `@lumeer/data-filters-kmp` in web-ui's package.json and package-lock.json
 
+## Storage encoding of attribute values (engine)
+
+`storage/` holds the value logic the engine's Java code had (lumeer-core `ConstraintManager`, the attribute type
+converters, `CoordinatesParser`, `NumberParser`, `DataUtils` and the truthy list of `CollectionPurposeUtils`). All
+decisions are made here; the engine only takes its values apart and builds them:
+
+- `ValueStorage`: `encodeValue` (`ConstraintManager.encode`: number strings to Long / BigDecimal / Double),
+  `encodeValue(value, hasConstraint, type, tryHard)` (`encode(value, constraint)` / `encodeForFce`: percentages,
+  booleans, ISO dates, Select numbers, coordinates), `decodeValue` (dates to ISO strings in UTC, decimals to strings,
+  GeoJSON points to "lat, lng", Boolean attributes) and `isNumber`. The same functions on `ValueKind` + text return a
+  `StoredValue` (what to store) and are what the common tests use.
+- Numbers are parsed like `java.text.DecimalFormat` of the server locale (`JavaNumbers.kt`, including its quirks: `1e+5`
+  is 1, a grouping separator in the integer part is skipped); which kind is stored (Long, Double, decimal) and whether a
+  decimal fits in a BSON Decimal128 (`fitsDecimal128`: 34 digits, exponent -6176..6111 after the exact clamping of the
+  driver; `AssertionError` where the driver throws it) are decided here. Dates are parsed like
+  `DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS" + Z / O / x / X)` with `ResolverStyle.SMART`
+  (`StorageDates.kt`), coordinates like the GBIF based `CoordinatesParser` (`StorageCoordinates.kt`).
+- `AttributeConverter`: conversion of stored values when an attribute constraint changes (`ConstraintConverterFactory`),
+  with `ConversionPlatform` (the value storage, `AutomationDates` for the moment formats, the translated duration units).
+- `BOOLEAN_TRUE_VALUES` (shared with `BooleanDataValue`) and `VALID_DATA_COLORS` (shared with `ColorDataValue`) are the
+  tables the converters use; `isTruthyStateValue` is the done state of Boolean task states.
+- Platform primitives (`expect`): `Double.toString`, the digits of `DecimalFormat("0")` (GeoJSON points are formatted
+  with them, not the shortest digits) and the integer format of the default locale (Select numbers). On the JVM they are
+  the Java functions; on JS they are approximations (en, shortest digits): the storage code is the engine's, JS only
+  compiles and tests it. `javaNumberFormat(Locale)` and `javaNumber` (jvmMain) read a locale's number format and build
+  Long / Double / BigDecimal.
+
+This is the backend behaviour, kept separate from the DataValue API on purpose: the stored types must not change, and
+`serialize` / `parseInput` of 0.8.6 give other values (`NumberDataValue.serialize` of "1.50" is "1.5", the engine
+stores the decimal 1.50; a Percentage "50 %" is stored as 0.50, serialized as "50"). The BSON types stay in lumeer-core
+(`io.lumeer.core.constraint.ConstraintValues`, a `StorageTypes`): it maps Java values to `StorageInput` (`ValueKind`,
+epoch millis of a Date, coordinates of a Point, entries of a DataDocument) and `StoredValue` results to Long / Double /
+BigDecimal, `java.util.Date` and GeoJSON Points, without decisions of its own.
+
+`lumeer-core/src/test/resources/constraint-vectors.json.gz` holds about 117,000 calls recorded from the Java
+implementation before the move (encode / encodeForFce / decode in five locales and five default locales, documents,
+queries, all converter pairs with 160 documents each, task done states); `ConstraintVectorsTest` replays them with the
+Java types and must match 100 %. `StorageValuesTest` (commonTest) checks a subset on the JVM and in Node.
+
 ## Automation functions
 
 `automation/` replaces the JavaScript libraries the automation blocks used (moment, moment-business, numbro, he); the

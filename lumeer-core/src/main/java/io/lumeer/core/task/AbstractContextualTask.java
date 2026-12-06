@@ -42,7 +42,6 @@ import io.lumeer.core.adapter.ResourceAdapter;
 import io.lumeer.core.adapter.ViewAdapter;
 import io.lumeer.core.auth.AuthenticatedUser;
 import io.lumeer.core.auth.RequestDataKeeper;
-import io.lumeer.core.constraint.AbstractConstraintConverter;
 import io.lumeer.core.constraint.ConstraintManager;
 import io.lumeer.core.facade.FunctionFacade;
 import io.lumeer.core.facade.PusherFacade;
@@ -76,7 +75,7 @@ public abstract class AbstractContextualTask implements ContextualTask {
 
    private static final int RELOAD_EVENT_THRESHOLD = 50;
 
-   private static final Logger log = Logger.getLogger(AbstractConstraintConverter.class.getName());
+   private static final Logger log = Logger.getLogger(AbstractContextualTask.class.getName());
 
    private int recursionDepth = 0;
 
