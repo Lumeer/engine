@@ -269,17 +269,24 @@ internal fun storagePointString(input: StorageInput): String? {
     input.document?.let { document ->
         val type = document["type"] as String? // DataDocument.getString
         if (type != null && type == "Point" && document.containsKey("coordinates")) {
-            // DataDocument.getArrayList("coordinates", Double.class): the list when its first item is a Double, else empty
+            // DataDocument.getArrayList("coordinates", Double.class): the list when its first item is a Double, else empty;
+            // the other items are not checked, the old code concatenated them as they were ([14.5, 50] gives "14.5, 50")
             val list = document["coordinates"] as List<*>?
             val values: List<*> = if (list != null && list.isNotEmpty() && (list[0] ?: throw NullPointerException()) is Double) list as ArrayList<*> else emptyList<Any?>()
             val second = values[1]
-            if (second != null && second !is Double) throw ClassCastException("not a Double: $second")
-            return javaDoubleString(values[0] as Double) + ", " + (second?.let { javaDoubleString(it) } ?: "null")
+            return javaDoubleString(values[0] as Double) + ", " + javaObjectString(second)
         }
         return null
     }
     // DecimalFormat digits of the coordinates, without exponent
     return input.pointCoordinates?.let { javaPlainDouble(it[0]) + ", " + javaPlainDouble(it[1]) }
+}
+
+/** String.valueOf(Object) of Java: Double.toString for a Double, toString for other values, "null" for null */
+private fun javaObjectString(value: Any?): String = when (value) {
+    null -> "null"
+    is Double -> javaDoubleString(value)
+    else -> value.toString()
 }
 
 private const val DECIMAL128_MAX_EXPONENT = 6111L

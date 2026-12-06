@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.lumeer.api.model.Constraint;
 import io.lumeer.api.model.ConstraintType;
+import io.lumeer.engine.api.data.DataDocument;
 
 import com.mongodb.client.model.geojson.NamedCoordinateReferenceSystem;
 import com.mongodb.client.model.geojson.Point;
@@ -33,6 +34,8 @@ import java.text.NumberFormat;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.Locale;
 
@@ -211,5 +214,23 @@ public class ConstraintManagerTest {
 
       encoded = cm.encodeForFce("40°7.38'N, 74°7.38'W", null);
       assertThat(encoded).isEqualTo(new Point(NamedCoordinateReferenceSystem.EPSG_4326, new Position(40.123, -74.123)));
+   }
+
+   @Test
+   public void testDecodePointDocumentWithMixedNumberTypes() {
+      final ConstraintManager cm = new ConstraintManager();
+      cm.setLocale(l);
+      final Constraint coordinates = new Constraint(ConstraintType.Coordinates, null);
+
+      // Mongo keeps [14.5, 50] as [Double, Int32]: only the first coordinate has to be a Double
+      assertThat(cm.decode(point(14.5, 50), coordinates)).isEqualTo("14.5, 50");
+      assertThat(cm.decode(point(14.5, 50L), coordinates)).isEqualTo("14.5, 50");
+      assertThat(cm.decode(point(14.5, 50.25), coordinates)).isEqualTo("14.5, 50.25");
+      assertThat(cm.decode(point(14.5, 50), null)).isEqualTo("14.5, 50");
+   }
+
+   private static DataDocument point(final Object... coordinates) {
+      // Mongo reads a BSON array as an ArrayList
+      return new DataDocument("type", "Point").append("coordinates", new ArrayList<>(Arrays.asList(coordinates)));
    }
 }
