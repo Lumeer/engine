@@ -19,7 +19,9 @@
 package io.lumeer.datafilters.datavalue
 
 import io.lumeer.datafilters.constraint.ConstraintConfig
+import io.lumeer.datafilters.date.DateFormatter
 import io.lumeer.datafilters.date.DateInstant
+import io.lumeer.datafilters.date.DateLocale
 import io.lumeer.datafilters.date.DateParser
 import io.lumeer.datafilters.date.TimeContext
 import io.lumeer.datafilters.filter.FilterContext
@@ -32,7 +34,7 @@ import io.lumeer.datafilters.util.jsTrim
 import io.lumeer.datafilters.util.jsTruthy
 import io.lumeer.datafilters.util.valueMeetFulltexts
 
-/** Dates are formatted with the moment "en" locale, the backend never sets another one. */
+/** Dates are formatted with the locale of [FilterContext.dateFormatLocale] ("en" in the engine). */
 class DateTimeDataValue(val value: Any?, private val config: ConstraintConfig, private val context: FilterContext) : DataValue {
 
     private val format: String? = config.raw("format")?.takeIf { jsTruthy(it) }?.let { jsString(it) }
@@ -57,7 +59,12 @@ class DateTimeDataValue(val value: Any?, private val config: ConstraintConfig, p
     override fun format(): String {
         if (value == null || value == "") return ""
         if (!isValidMomentDate()) return formatUnknownDataValue(value)
-        return if (format != null) momentDate!!.format(format) else formatUnknownDataValue(value)
+        if (format == null) return formatUnknownDataValue(value)
+        if (context.documentsFilter) return momentDate!!.format(format)
+        val locale = context.dateFormatLocale
+        // 0.8.6: momentDate.locale(locale).format(format), the locale stays on the date (its locale weeks)
+        momentDate!!.weekLocale = locale.takeIf { it != DateLocale.Fr }
+        return DateFormatter.format(momentDate, format, locale)
     }
 
     override fun meetCondition(condition: ConditionType?, values: List<ConditionValue>): Boolean {
@@ -98,7 +105,11 @@ class DateTimeDataValue(val value: Any?, private val config: ConstraintConfig, p
         }
     }
 
-    private fun mapConditionValues(values: List<ConditionValue>): List<Pair<DateInstant?, String?>> {
+    /** the parsed condition values (once per filter run, they are not modified) */
+    private fun mapConditionValues(values: List<ConditionValue>): List<Pair<DateInstant?, String?>> =
+        context.conditionValues(values, config) { parseConditionValues(values) }
+
+    private fun parseConditionValues(values: List<ConditionValue>): List<Pair<DateInstant?, String?>> {
         val mapped = values.map { value ->
             val type = value.type
             if (!type.isNullOrEmpty()) {

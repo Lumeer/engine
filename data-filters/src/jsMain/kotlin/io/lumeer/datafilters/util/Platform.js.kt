@@ -24,4 +24,5 @@ internal actual fun jsToFixed(value: Double, digits: Int): String = value.asDyna
 
 internal actual fun normalizeNfd(value: String): String = value.asDynamic().normalize("NFD") as String
 
-internal actual fun objectToJsString(value: Any): String = js("String(value)") as String
+// a Kotlin Map (a JS object in the original) prints as "{a=1}" with String(); plain JS objects and Kotlin objects keep String()
+internal actual fun objectToJsString(value: Any): String = if (value is Map<*, *>) "[object Object]" else js("String(value)") as String

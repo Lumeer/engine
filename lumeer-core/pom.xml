@@ -318,6 +318,32 @@
             </executions>
          </plugin>
 
+         <plugin>
+            <!-- the constraint vectors were recorded in Europe/Prague: the date conversions they replay depend on the
+                 server time zone, so they run in their own JVM with that zone (the other tests keep the default) -->
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+               <excludes>
+                  <exclude>**/ConstraintVectorsTest.*</exclude>
+               </excludes>
+            </configuration>
+            <executions>
+               <execution>
+                  <id>constraint-vectors</id>
+                  <goals>
+                     <goal>test</goal>
+                  </goals>
+                  <configuration>
+                     <argLine>-Xmx2g -Xms1g -Duser.timezone=Europe/Prague</argLine>
+                     <excludes combine.self="override"/>
+                     <includes>
+                        <include>**/ConstraintVectorsTest.*</include>
+                     </includes>
+                  </configuration>
+               </execution>
+            </executions>
+         </plugin>
       </plugins>
    </build>
 

@@ -19,6 +19,7 @@
 package io.lumeer.datafilters.number
 
 import io.lumeer.datafilters.model.CurrencyData
+import io.lumeer.datafilters.util.escapeRegex
 import io.lumeer.datafilters.util.jsTrim
 import io.lumeer.datafilters.util.numberToJsString
 import io.lumeer.datafilters.util.stringToJsNumber
@@ -95,7 +96,7 @@ internal class NumbroLanguage(tag: String, data: CurrencyData?) {
         inversed.keys.sortedDescending().map { it to inversed.getValue(it) }
     }
 
-    val thousandsRegex: Regex by lazy { Regex("([0-9])" + Numbro.escapeRegExp(thousands) + "([0-9])") }
+    val thousandsRegex: Regex by lazy { Regex("([0-9])" + escapeRegex(thousands) + "([0-9])") }
     private val ordinals: List<String> = data?.ordinals.orEmpty()
     val currencySymbol: String = currency.symbol
     val currencyPrefix: Boolean = currency.prefix
@@ -160,13 +161,10 @@ internal object Numbro {
         "GiB" to 1024.0.pow(3), "GB" to 1000.0.pow(3), "EiB" to 1024.0.pow(6), "EB" to 1000.0.pow(6), "B" to 1.0,
     ).map { (key, factor) -> Regex("([0-9 ])($key)$") to factor }
 
-    private val REGEX_SPECIAL = Regex("[-/\\\\^$*+?.()|\\[\\]{}]")
     private val NEGATIVE_PARENTHESES = Regex("(^[^(]*)\\((.*)\\)([^)]*$)")
     private val PARSE_FLOAT = Regex("^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?")
     private val ONLY_ZEROS = Regex("^0+$")
     private val TRAILING_ZEROS = Regex("0+$")
-
-    fun escapeRegExp(s: String): String = s.replace(REGEX_SPECIAL) { "\\" + it.value }
 
     /** numbro.unformat: returns null for undefined */
     fun unformat(input: Any?, language: NumbroLanguage): Double? = when (input) {
@@ -226,7 +224,7 @@ internal object Numbro {
         if (possibleOrdinalValue.isNaN()) return null
         val ordinalString = language.ordinal(possibleOrdinalValue)
         if (ordinalString.isNotEmpty() && ordinalString != ".") {
-            val stripped = input.replace(Regex(escapeRegExp(ordinalString) + "$"), "")
+            val stripped = input.replace(Regex(escapeRegex(ordinalString) + "$"), "")
             if (stripped != input) return computeUnformattedValue(stripped, language)
         }
 

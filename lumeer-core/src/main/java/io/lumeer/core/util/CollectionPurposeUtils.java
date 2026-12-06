@@ -26,6 +26,7 @@ import io.lumeer.api.model.Constraint;
 import io.lumeer.api.model.ConstraintType;
 import io.lumeer.api.model.Document;
 import io.lumeer.api.util.AttributeUtil;
+import io.lumeer.datafilters.datavalue.BooleanDataValueKt;
 import io.lumeer.engine.api.data.DataDocument;
 
 import org.apache.commons.lang3.StringUtils;
@@ -35,13 +36,10 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoField;
 import java.time.temporal.ChronoUnit;
-import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 
 public abstract class CollectionPurposeUtils {
-
-   private static final List<String> TRUTHY_VALUES = Arrays.asList("true", "yes", "ja", "ano", "áno", "sí", "si", "sim", "да", "是", "はい", "vâng", "כן");
 
    protected static final ZoneId utcZone = ZoneId.ofOffset("UTC", ZoneOffset.UTC);
 
@@ -71,13 +69,7 @@ public abstract class CollectionPurposeUtils {
    }
 
    private static boolean toBoolean(Object value) {
-      if (value == null) {
-         return false;
-      }
-      if (Boolean.parseBoolean(value.toString())) {
-         return true;
-      }
-      return TRUTHY_VALUES.stream().anyMatch(truthyValue -> truthyValue.equals(value));
+      return BooleanDataValueKt.isTruthyStateValue(value);
    }
 
    public static ZonedDateTime getDueDate(final Document document, final Collection collection) {

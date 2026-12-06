@@ -18,20 +18,18 @@
  */
 package io.lumeer.core.constraint;
 
-import io.lumeer.api.model.Attribute;
-import io.lumeer.api.model.ConstraintType;
 import io.lumeer.engine.api.data.DataDocument;
 
-import java.util.Set;
-
+/**
+ * Converts the stored value of an attribute whose constraint changed (see io.lumeer.datafilters.storage.AttributeConverter).
+ */
+@FunctionalInterface
 public interface ConstraintConverter extends AutoCloseable {
 
-   void init(final ConstraintManager cm, final String userLocale, final Attribute fromAttribute, final Attribute toAttribute);
-
-   Set<ConstraintType> getFromTypes();
-
-   Set<ConstraintType> getToTypes();
-
+   /**
+    * @param document The stored data.
+    * @return The changed value of the attribute, or null when it stays.
+    */
    DataDocument getPatchDocument(final DataDocument document);
 
    default void close() {}
