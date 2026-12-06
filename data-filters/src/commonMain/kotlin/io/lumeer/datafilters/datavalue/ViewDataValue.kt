@@ -20,15 +20,17 @@ package io.lumeer.datafilters.datavalue
 
 import io.lumeer.datafilters.model.ConditionType
 import io.lumeer.datafilters.model.ConditionValue
+import io.lumeer.datafilters.model.View
 import io.lumeer.datafilters.util.jsStrictEquals
 import io.lumeer.datafilters.util.nonBlankJsValues
 
-/** The backend has no views in the constraint data, so views are known only by id and are formatted as "". */
-class ViewDataValue(val value: Any?) : DataValue {
+/** Views are formatted by the names of the views in the constraint data (the backend has none: formatted as ""). */
+class ViewDataValue(val value: Any?, private val views: List<View> = emptyList()) : DataValue {
 
     val viewIds: List<Any?> = nonBlankJsValues(value)
 
-    override fun format(): String = ""
+    override fun format(): String =
+        if (views.isEmpty()) "" else viewIds.mapNotNull { id -> views.firstOrNull { jsStrictEquals(it.id, id) }?.name?.takeIf { it.isNotEmpty() } }.joinToString(", ")
 
     override fun meetCondition(condition: ConditionType?, values: List<ConditionValue>): Boolean {
         val other = values.firstOrNull()?.let { ViewDataValue(it.value).viewIds }.orEmpty()

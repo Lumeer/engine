@@ -104,7 +104,7 @@ fun createConstraint(type: String?, config: Map<String, Any?>?): Constraint {
         ConstraintType.Select -> { value, ctx -> SelectDataValue(value, cfg, ctx) }
         ConstraintType.User -> { value, ctx -> UserDataValue(value, ctx) }
         ConstraintType.Team -> { value, ctx -> TeamDataValue(value, ctx) }
-        ConstraintType.View -> { value, _ -> ViewDataValue(value) }
+        ConstraintType.View -> { value, context -> ViewDataValue(value, context.constraintData?.views.orEmpty()) }
         ConstraintType.Link -> { value, _ -> LinkDataValue(value) }
         ConstraintType.Files -> { value, _ -> FilesDataValue(value) }
         ConstraintType.Action -> { _, _ -> ActionDataValue(cfg.raw("title")) }

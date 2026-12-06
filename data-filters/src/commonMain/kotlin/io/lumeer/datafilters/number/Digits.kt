@@ -21,7 +21,12 @@ package io.lumeer.datafilters.number
 /** Arithmetic on non-negative integers written as decimal digit strings. */
 internal object Digits {
 
-    private fun strip(value: String): String = value.trimStart('0').ifEmpty { "0" }
+    /** without leading zeros ("0" for zero); a loop, trimStart('0') allocates a char array per call on JS */
+    fun strip(value: String): String {
+        var start = 0
+        while (start < value.length && value[start] == '0') start++
+        return if (start == 0) value.ifEmpty { "0" } else if (start == value.length) "0" else value.substring(start)
+    }
 
     fun compare(a: String, b: String): Int {
         val x = strip(a)

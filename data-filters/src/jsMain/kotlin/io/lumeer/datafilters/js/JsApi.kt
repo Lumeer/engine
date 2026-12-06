@@ -20,169 +20,237 @@
 
 package io.lumeer.datafilters.js
 
+import io.lumeer.datafilters.constraint.Constraint
 import io.lumeer.datafilters.constraint.createConstraint
-import io.lumeer.datafilters.filter.filterDocumentsAndLinksByQuery as filterByQuery
+import io.lumeer.datafilters.filter.DocumentsAndLinksData
+import io.lumeer.datafilters.filter.filterDocumentsAndLinksDataByQuery as filterDataByQuery
 import io.lumeer.datafilters.model.Attribute
+import io.lumeer.datafilters.model.AttributeFilter
+import io.lumeer.datafilters.model.AttributeFilterEquation
+import io.lumeer.datafilters.model.AttributeLock
+import io.lumeer.datafilters.model.AttributeLockExceptionGroup
 import io.lumeer.datafilters.model.Collection
 import io.lumeer.datafilters.model.CollectionAttributeFilter
 import io.lumeer.datafilters.model.ConditionType
 import io.lumeer.datafilters.model.ConditionValue
-import io.lumeer.datafilters.model.AttributeFilterEquation
-import io.lumeer.datafilters.model.AttributeFilter
-import io.lumeer.datafilters.model.AttributeLock
-import io.lumeer.datafilters.model.AttributeLockExceptionGroup
 import io.lumeer.datafilters.model.ConstraintData
 import io.lumeer.datafilters.model.CurrencyData
-import io.lumeer.datafilters.model.EquationOperator
-import io.lumeer.datafilters.model.SelectOption
-import io.lumeer.datafilters.model.SelectionList
-import io.lumeer.datafilters.model.Team
-import io.lumeer.datafilters.model.User
 import io.lumeer.datafilters.model.DocumentModel
+import io.lumeer.datafilters.model.EquationOperator
 import io.lumeer.datafilters.model.LinkAttributeFilter
 import io.lumeer.datafilters.model.LinkInstanceModel
 import io.lumeer.datafilters.model.LinkType
 import io.lumeer.datafilters.model.Query
 import io.lumeer.datafilters.model.QueryStem
+import io.lumeer.datafilters.model.SelectOption
+import io.lumeer.datafilters.model.SelectionList
+import io.lumeer.datafilters.model.Team
+import io.lumeer.datafilters.model.User
+import io.lumeer.datafilters.model.View
 
 /*
- * JS entry point. Accepts the same plain objects as @lumeer/data-filters (store models,
- * collections with raw or already created constraints) and returns the same object instances.
+ * JS entry points for web-ui (npm package @lumeer/data-filters-kmp): the filter functions of @lumeer/data-filters 0.8.6
+ * with the same arguments. They accept the plain objects of the web-ui store (collections and link types with the
+ * constraints of 0.8.6 or plain {type, config}) and return the same object instances. Collections, link types,
+ * constraints and constraint data are converted once per object (store objects are immutable); documents and link
+ * instances are wrapped and their values converted when they are read.
  */
 
+private fun isArray(v: dynamic): Boolean = js("Array.isArray(v)")
+private fun objectKeys(o: dynamic): Array<String> = js("Object.keys(o)")
+private fun newObject(): dynamic = js("({})")
+private fun newWeakMap(): dynamic = js("new WeakMap()")
+private fun isObject(v: dynamic): Boolean = v != null && jsTypeOf(v) == "object"
+private fun str(v: dynamic): String? = if (v == null) null else if (jsTypeOf(v) == "string") v.unsafeCast<String>() else v.toString()
+
+private fun <T> list(v: dynamic, map: (dynamic) -> T): List<T> {
+    if (v == null || !isArray(v)) return emptyList()
+    val array = v.unsafeCast<Array<dynamic>>()
+    val result = ArrayList<T>(array.size)
+    for (item in array) result.add(map(item))
+    return result
+}
+
+private fun strings(v: dynamic): List<String> = list(v) { str(it) ?: "" }
+
+private fun <T> jsArray(items: List<T>, map: (T) -> dynamic): dynamic {
+    val array = js("[]")
+    for (item in items) array.push(map(item))
+    return array
+}
+
+/** A JS value as the filters read it: arrays as lists, plain objects as maps (undefined as null) */
+private fun toK(v: dynamic): Any? {
+    if (v == null) return null
+    val type = jsTypeOf(v)
+    if (type == "string" || type == "number" || type == "boolean") return v
+    if (isArray(v)) {
+        val array = v.unsafeCast<Array<dynamic>>()
+        val result = ArrayList<Any?>(array.size)
+        for (item in array) result.add(toK(item))
+        return result
+    }
+    if (type == "object") {
+        val result = LinkedHashMap<String, Any?>()
+        for (key in objectKeys(v)) result[key] = toK(v[key])
+        return result
+    }
+    return v
+}
+
 private class JsDocument(val source: dynamic) : DocumentModel {
-    override val id: String = source.id as String
-    override val collectionId: String = source.collectionId as String
-    override val parentId: String? = source.metaData?.parentId as? String
+    override val id: String = str(source.id) ?: "undefined"
+    override val collectionId: String = str(source.collectionId) ?: "undefined"
+    override val parentId: String? = str(source.metaData?.parentId)
     private val data: dynamic = source.data
 
-    override fun value(attributeId: String): Any? = if (data == null) null else data[attributeId]
+    override fun value(attributeId: String): Any? = if (data == null) null else toK(data[attributeId])
 }
 
 private class JsLinkInstance(val source: dynamic) : LinkInstanceModel {
-    override val id: String = source.id as String
-    override val linkTypeId: String = source.linkTypeId as String
-    override val documentIds: List<String> = toList(source.documentIds).map { it as String }
+    override val id: String = str(source.id) ?: "undefined"
+    override val linkTypeId: String = str(source.linkTypeId) ?: "undefined"
+    private var ids: List<String>? = null
+
+    // read only for stems with link types
+    override val documentIds: List<String>
+        get() = ids ?: list(source.documentIds) { str(it) ?: "undefined" }.also { ids = it }
     private val data: dynamic = source.data
 
-    override fun value(attributeId: String): Any? = if (data == null) null else data[attributeId]
+    override fun value(attributeId: String): Any? = if (data == null) null else toK(data[attributeId])
 }
 
-private fun toList(array: dynamic): List<Any?> =
-    if (array == null) emptyList() else (array.unsafeCast<Array<Any?>>()).toList()
+// ---------- store objects, converted once per instance
 
-private fun toMap(obj: dynamic): Map<String, Any?> {
-    if (obj == null) return emptyMap()
-    val keys = js("Object.keys(obj)").unsafeCast<Array<String>>()
-    return keys.associateWith { obj[it] as Any? }
+private val collectionsCache = newWeakMap()
+private val linkTypesCache = newWeakMap()
+private val constraintsCache = newWeakMap()
+private val constraintDataCache = newWeakMap()
+
+private fun <T : Any> cached(cache: dynamic, key: dynamic, create: () -> T): T {
+    if (!isObject(key)) return create()
+    val value = cache.get(key)
+    if (value != null) return value.unsafeCast<T>()
+    return create().also { cache.set(key, it) }
 }
 
-private fun toMapDeep(obj: dynamic): Map<String, Any?> {
-    if (obj == null) return emptyMap()
-    val keys = js("Object.keys(obj)").unsafeCast<Array<String>>()
-    return keys.associateWith { key ->
-        val value = obj[key]
-        when {
-            value == null -> null
-            js("Array.isArray(value)") as Boolean -> toList(value).map { item -> if (jsTypeOf(item) == "object" && item != null) toMapDeep(item) else item }
-            jsTypeOf(value) == "object" -> toMapDeep(value)
-            else -> value as Any?
-        }
+private fun toUser(user: dynamic): User? = if (user == null) null else User(str(user.id), str(user.name), str(user.email))
+
+private fun toConstraintData(data: dynamic): ConstraintData? {
+    if (!isObject(data)) return null
+    return cached(constraintDataCache, data) {
+        val unitsMap = data.durationUnitsMap
+        ConstraintData(
+            users = list(data.users) { toUser(it) }.filterNotNull(),
+            teams = list(data.teams) { Team(str(it.id), str(it.name), strings(it.users)) },
+            currentUser = toUser(data.currentUser),
+            durationUnitsMap = if (!isObject(unitsMap)) null else objectKeys(unitsMap).associateWith { str(unitsMap[it]) ?: "" },
+            currencyData = if (!isObject(data.currencyData)) null else CurrencyData(strings(data.currencyData.abbreviations), strings(data.currencyData.ordinals)),
+            selectionLists = list(data.selectionLists) { l ->
+                SelectionList(str(l.id), l.displayValues == true, list(l.options) { SelectOption(toK(it.value), str(it.displayValue)) })
+            },
+            timezone = str(data.timezone),
+            locale = str(data.locale),
+            views = list(data.views) { View(str(it.id), str(it.name)) },
+        )
     }
 }
 
-private fun toUser(user: dynamic): User? = if (user == null) null else User(user.id as? String, user.name as? String, user.email as? String)
-
-private fun toConstraintData(data: dynamic): ConstraintData? {
-    if (data == null) return null
-    val unitsMap = data.durationUnitsMap
-    return ConstraintData(
-        users = toList(data.users).mapNotNull { toUser(it) },
-        teams = toList(data.teams).map { val t = it.asDynamic(); Team(t.id as? String, t.name as? String, toList(t.users).map { u -> u as String }) },
-        currentUser = toUser(data.currentUser),
-        durationUnitsMap = if (unitsMap == null) null else toMap(unitsMap).mapValues { it.value as String },
-        currencyData = if (data.currencyData == null) null else CurrencyData(toList(data.currencyData.abbreviations).map { it as String }, toList(data.currencyData.ordinals).map { it as String }),
-        selectionLists = toList(data.selectionLists).map {
-            val l = it.asDynamic()
-            SelectionList(l.id as? String, l.displayValues == true, toList(l.options).map { o -> SelectOption(o.asDynamic().value as Any?, o.asDynamic().displayValue as? String) })
-        },
-        timezone = data.timezone as? String,
-        locale = data.locale as? String,
-    )
+@Suppress("UNCHECKED_CAST")
+private fun toConstraint(constraint: dynamic): Constraint? {
+    if (!isObject(constraint)) return null
+    return cached(constraintsCache, constraint) {
+        createConstraint(str(constraint.type), toK(constraint.config) as? Map<String, Any?>)
+    }
 }
+
+private fun toConditionValues(values: dynamic): List<ConditionValue> = list(values) { ConditionValue(str(it.type), toK(it.value)) }
 
 private fun toEquation(equation: dynamic): AttributeFilterEquation? {
     if (equation == null) return null
     val filter = equation.filter
     return AttributeFilterEquation(
-        equations = toList(equation.equations).mapNotNull { toEquation(it) },
-        filter = if (filter == null) null else AttributeFilter(filter.attributeId as String, ConditionType.fromValue(filter.condition as? String), toConditionValues(filter.conditionValues)),
-        operator = EquationOperator.fromValue(equation.operator as? String),
+        equations = list(equation.equations) { toEquation(it) }.filterNotNull(),
+        filter = if (filter == null) null else AttributeFilter(str(filter.attributeId) ?: "", ConditionType.fromValue(str(filter.condition)), toConditionValues(filter.conditionValues)),
+        operator = EquationOperator.fromValue(str(equation.operator)),
     )
 }
 
 private fun toLock(lock: dynamic): AttributeLock? = if (lock == null) null else AttributeLock(
     locked = lock.locked == true,
-    exceptionGroups = toList(lock.exceptionGroups).map {
-        val g = it.asDynamic()
-        AttributeLockExceptionGroup(g.type as? String, toList(g.typeValue).map { v -> v as String }, toEquation(g.equation))
-    },
+    exceptionGroups = list(lock.exceptionGroups) { AttributeLockExceptionGroup(str(it.type), strings(it.typeValue), toEquation(it.equation)) },
 )
 
-private fun toAttributes(attributes: dynamic): List<Attribute> = toList(attributes).map {
-    val attribute = it.asDynamic()
-    val constraint = attribute.constraint
-    Attribute(
-        attribute.id as String,
-        if (constraint == null) null else createConstraint(constraint.type as? String, toMapDeep(constraint.config)),
-        toLock(attribute.lock),
-    )
+private fun toAttributes(attributes: dynamic): List<Attribute> =
+    list(attributes) { Attribute(str(it.id) ?: "", toConstraint(it.constraint), toLock(it.lock)) }
+
+private fun toCollection(collection: dynamic): Collection? {
+    if (!isObject(collection)) return null
+    return cached(collectionsCache, collection) { Collection(str(collection.id) ?: "", toAttributes(collection.attributes)) }
 }
 
-private fun toCollection(collection: dynamic) = Collection(collection.id as String, toAttributes(collection.attributes))
-
-private fun toLinkType(linkType: dynamic) =
-    LinkType(linkType.id as String, toList(linkType.collectionIds).map { it as String }, toAttributes(linkType.attributes))
-
-private fun toConditionValues(values: dynamic): List<ConditionValue> =
-    toList(values).map { ConditionValue(it.asDynamic().type as? String, it.asDynamic().value as Any?) }
+private fun toLinkType(linkType: dynamic): LinkType? {
+    if (!isObject(linkType)) return null
+    return cached(linkTypesCache, linkType) { LinkType(str(linkType.id) ?: "", strings(linkType.collectionIds), toAttributes(linkType.attributes)) }
+}
 
 private fun toQuery(query: dynamic): Query? {
-    if (query == null) return null
-    val stems = toList(query.stems).map {
-        val stem = it.asDynamic()
+    if (!isObject(query)) return null
+    val stems = list(query.stems) { stem ->
         QueryStem(
-            collectionId = stem.collectionId as String,
-            linkTypeIds = toList(stem.linkTypeIds).map { id -> id as String },
-            documentIds = toList(stem.documentIds).map { id -> id as String }.toSet(),
-            filters = toList(stem.filters).map { f ->
-                val filter = f.asDynamic()
-                CollectionAttributeFilter(filter.collectionId as String, filter.attributeId as String, ConditionType.fromValue(filter.condition as? String), toConditionValues(filter.conditionValues))
+            collectionId = str(stem.collectionId) ?: "",
+            linkTypeIds = strings(stem.linkTypeIds),
+            documentIds = strings(stem.documentIds).toSet(),
+            filters = list(stem.filters) {
+                CollectionAttributeFilter(str(it.collectionId) ?: "", str(it.attributeId) ?: "", ConditionType.fromValue(str(it.condition)), toConditionValues(it.conditionValues))
             },
-            linkFilters = toList(stem.linkFilters).map { f ->
-                val filter = f.asDynamic()
-                LinkAttributeFilter(filter.linkTypeId as String, filter.attributeId as String, ConditionType.fromValue(filter.condition as? String), toConditionValues(filter.conditionValues))
+            linkFilters = list(stem.linkFilters) {
+                LinkAttributeFilter(str(it.linkTypeId) ?: "", str(it.attributeId) ?: "", ConditionType.fromValue(str(it.condition)), toConditionValues(it.conditionValues))
             },
         )
     }
-    return Query(
-        stems = stems,
-        fulltexts = toList(query.fulltexts).map { it as String },
-        page = (query.page as? Number)?.toInt(),
-        pageSize = (query.pageSize as? Number)?.toInt(),
-    )
+    return Query(stems, strings(query.fulltexts), (query.page as? Number)?.toInt(), (query.pageSize as? Number)?.toInt())
 }
 
+// ---------- the functions of 0.8.6
+
+/** queryIsEmptyExceptPagination of 0.8.6 */
+private fun isEmptyExceptPagination(query: dynamic): Boolean =
+    !((isArray(query.stems) && (query.stems.length as Int) > 0) || (isArray(query.fulltexts) && (query.fulltexts.length as Int) > 0))
+
+/** paginate of 0.8.6: the same array without pagination */
+private fun paginate(documents: dynamic, query: dynamic): dynamic {
+    val page = query?.page as? Number
+    val pageSize = query?.pageSize as? Number
+    if (page == null || pageSize == null || (page.toInt() == 0 && pageSize.toInt() == 0) || documents == null) return documents
+    return documents.slice(page.toInt() * pageSize.toInt(), (page.toInt() + 1) * pageSize.toInt())
+}
+
+/** The filtered data, or null when the query is empty except pagination (nothing is filtered then). */
+private fun filter(
+    documents: dynamic, collections: dynamic, linkTypes: dynamic, linkInstances: dynamic, query: dynamic, constraintData: dynamic,
+    includeChildren: Boolean?, includeNonLinkedDocuments: Boolean?,
+): DocumentsAndLinksData<JsDocument, JsLinkInstance>? = if (!isObject(query) || isEmptyExceptPagination(query)) null else filterDataByQuery(
+    documents = list(documents) { JsDocument(it) },
+    collections = list(collections) { toCollection(it) }.filterNotNull(),
+    linkTypes = list(linkTypes) { toLinkType(it) }.filterNotNull(),
+    linkInstances = list(linkInstances) { JsLinkInstance(it) },
+    query = toQuery(query),
+    constraintData = toConstraintData(constraintData),
+    includeChildren = includeChildren == true,
+    includeNonLinkedDocuments = includeNonLinkedDocuments == true,
+)
+
 /**
- * Same signature as filterDocumentsAndLinksByQuery in @lumeer/data-filters.
- * Permissions are accepted for compatibility; the original filter does not use them either.
+ * filterDocumentsAndLinksByQuery of @lumeer/data-filters 0.8.6: {documents, linkInstances} that meet the query.
+ * The permissions are not used (neither by 0.8.6).
  */
 @JsExport
 fun filterDocumentsAndLinksByQuery(
-    documents: Array<dynamic>?,
-    collections: Array<dynamic>?,
-    linkTypes: Array<dynamic>?,
-    linkInstances: Array<dynamic>?,
+    documents: dynamic,
+    collections: dynamic,
+    linkTypes: dynamic,
+    linkInstances: dynamic,
     query: dynamic,
     collectionsPermissions: dynamic,
     linkTypePermissions: dynamic,
@@ -190,18 +258,59 @@ fun filterDocumentsAndLinksByQuery(
     includeChildren: Boolean?,
     includeNonLinkedDocuments: Boolean?,
 ): dynamic {
-    val result = filterByQuery(
-        documents = (documents ?: emptyArray()).map { JsDocument(it) },
-        collections = (collections ?: emptyArray()).map { toCollection(it) },
-        linkTypes = (linkTypes ?: emptyArray()).map { toLinkType(it) },
-        linkInstances = (linkInstances ?: emptyArray()).map { JsLinkInstance(it) },
-        query = toQuery(query),
-        constraintData = toConstraintData(constraintData),
-        includeChildren = includeChildren == true,
-        includeNonLinkedDocuments = includeNonLinkedDocuments == true,
-    )
-    val output: dynamic = js("({})")
-    output.documents = result.documents.map { it.source }.toTypedArray()
-    output.linkInstances = result.linkInstances.map { it.source }.toTypedArray()
+    val output = newObject()
+    val result = filter(documents, collections, linkTypes, linkInstances, query, constraintData, includeChildren, includeNonLinkedDocuments)
+    if (result == null) {
+        output.documents = paginate(documents, query)
+        output.linkInstances = linkInstances
+        return output
+    }
+    output.documents = jsArray(result.uniqueDocuments) { it.source }
+    output.linkInstances = jsArray(result.uniqueLinkInstances) { it.source }
+    return output
+}
+
+/**
+ * filterDocumentsAndLinksDataByQuery of @lumeer/data-filters 0.8.6: {uniqueDocuments, uniqueLinkInstances, dataByStems}.
+ * dataByStems has the stems of the query (one per collection for a query without stems); it is missing when the query has
+ * no stems and no fulltexts. The permissions are not used (neither by 0.8.6).
+ */
+@JsExport
+fun filterDocumentsAndLinksDataByQuery(
+    documents: dynamic,
+    collections: dynamic,
+    linkTypes: dynamic,
+    linkInstances: dynamic,
+    query: dynamic,
+    collectionsPermissions: dynamic,
+    linkTypePermissions: dynamic,
+    constraintData: dynamic,
+    includeChildren: Boolean?,
+    includeNonLinkedDocuments: Boolean?,
+): dynamic {
+    val output = newObject()
+    val result = filter(documents, collections, linkTypes, linkInstances, query, constraintData, includeChildren, includeNonLinkedDocuments)
+    if (result == null) {
+        output.uniqueDocuments = paginate(documents, query)
+        output.uniqueLinkInstances = linkInstances
+        return output
+    }
+    output.uniqueDocuments = jsArray(result.uniqueDocuments) { it.source }
+    output.uniqueLinkInstances = jsArray(result.uniqueLinkInstances) { it.source }
+    val stems = query.stems
+    val hasStems = isArray(stems) && (stems.length as Int) > 0
+    output.dataByStems = jsArray(result.dataByStems.orEmpty().withIndex().toList()) { (index, stemData) ->
+        val item = newObject()
+        if (hasStems) {
+            item.stem = stems[index]
+        } else {
+            val stem = newObject()
+            stem.collectionId = stemData.stem.collectionId
+            item.stem = stem
+        }
+        item.documents = jsArray(stemData.documents) { it.source }
+        item.linkInstances = jsArray(stemData.linkInstances) { it.source }
+        item
+    }
     return output
 }

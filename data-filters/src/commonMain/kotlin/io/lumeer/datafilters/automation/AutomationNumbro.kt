@@ -19,6 +19,7 @@
 package io.lumeer.datafilters.automation
 
 import io.lumeer.datafilters.number.Numbro
+import io.lumeer.datafilters.util.REGEX_END
 import io.lumeer.datafilters.util.jsString
 import io.lumeer.datafilters.util.numberToJsString
 import io.lumeer.datafilters.util.stringToJsNumber
@@ -236,8 +237,8 @@ internal object AutomationNumbro {
         "MiB" to 1024.0.pow(2), "MB" to 1000.0.pow(2), "KiB" to 1024.0.pow(1), "KB" to 1000.0.pow(1),
         "GiB" to 1024.0.pow(3), "GB" to 1000.0.pow(3), "EiB" to 1024.0.pow(6), "EB" to 1000.0.pow(6), "B" to 1.0,
     )
-    private val suffixRegexes = allSuffixes.map { (key, factor) -> Regex("([0-9 ])($key)\\z") to factor }
-    private val negativeRegex = Regex("(^[^(]*)\\((.*)\\)([^)]*\\z)")
+    private val suffixRegexes = allSuffixes.map { (key, factor) -> Regex("([0-9 ])($key)$REGEX_END") to factor }
+    private val negativeRegex = Regex("(^[^(]*)\\((.*)\\)([^)]*$REGEX_END)")
 
     /** numbro.unformat(string): a number, or null for undefined */
     fun unformat(input: String, language: NumbroLanguage): Any? {
@@ -297,7 +298,7 @@ internal object AutomationNumbro {
 
         val ordinalString = language.ordinal.of(possibleOrdinalValue)
         if (!ordinalString.isNullOrEmpty() && ordinalString != ".") {
-            val stripped = input.replace(Regex(Regex.escape(ordinalString) + "\\z"), "")
+            val stripped = input.replace(Regex(Regex.escape(ordinalString) + REGEX_END), "")
             if (stripped != input) {
                 return computeUnformattedValue(stripped, language)
             }

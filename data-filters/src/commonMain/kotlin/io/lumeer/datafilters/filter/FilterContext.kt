@@ -18,12 +18,47 @@
  */
 package io.lumeer.datafilters.filter
 
+import io.lumeer.datafilters.date.DateLocale
 import io.lumeer.datafilters.date.TimeContext
 import io.lumeer.datafilters.model.ConstraintData
 import io.lumeer.datafilters.number.NumbroState
 
-/** State of one filter run: constraint data plus the time and numbro settings the original kept globally. */
-class FilterContext(val constraintData: ConstraintData?) {
+/**
+ * State of one filter run: constraint data plus the time and numbro settings the original kept globally.
+ *
+ * [documentsFilter] reproduces the old filters bundle of the engine, which formats dates (fulltexts) with "en".
+ * Without it the context follows @lumeer/data-filters 0.8.6 of web-ui, which formats them with the locale of the
+ * constraint data.
+ */
+class FilterContext(val constraintData: ConstraintData?, internal val documentsFilter: Boolean = true) {
     internal val time = TimeContext(constraintData?.timezone, constraintData?.nowMillis)
     internal val numbro = NumbroState(constraintData?.currencyData)
+
+    private val conditionCache = ArrayList<ConditionCacheEntry>()
+
+    private class ConditionCacheEntry(val values: List<*>, val owner: Any, val result: Any?)
+
+    /**
+     * The value [compute] gives for the condition values of a filter ([values]) and [owner] (a constraint config), computed
+     * once per filter run: the filters and their condition values are the same objects for all documents. The result must
+     * not be modified.
+     */
+    internal fun <T> conditionValues(values: List<*>, owner: Any, compute: () -> T): T {
+        for (entry in conditionCache) {
+            @Suppress("UNCHECKED_CAST")
+            if (entry.values === values && entry.owner === owner) return entry.result as T
+        }
+        val result = compute()
+        if (conditionCache.size < MAX_CACHED_CONDITIONS) conditionCache.add(ConditionCacheEntry(values, owner, result))
+        return result
+    }
+
+    private companion object {
+        const val MAX_CACHED_CONDITIONS = 64
+    }
+
+    /** the locale dates are formatted with (fulltexts) */
+    internal val dateFormatLocale: DateLocale by lazy(LazyThreadSafetyMode.NONE) {
+        if (documentsFilter) DateLocale.En else DateLocale.bundledMomentLocale(constraintData?.locale?.takeIf { it.isNotEmpty() }?.substringBefore('-') ?: "en")
+    }
 }

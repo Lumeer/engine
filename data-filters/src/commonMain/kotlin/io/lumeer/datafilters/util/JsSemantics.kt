@@ -32,7 +32,8 @@ internal const val JS_S = "[${JS_WHITESPACE}]"
 
 internal fun Char.isJsWhitespace(): Boolean = JS_WHITESPACE.indexOf(this) >= 0
 
-internal fun jsTrim(value: String): String = value.trim { it.isJsWhitespace() }
+internal fun jsTrim(value: String): String =
+    if (value.isEmpty() || (!value[0].isJsWhitespace() && !value[value.length - 1].isJsWhitespace())) value else value.trim { it.isJsWhitespace() }
 
 internal fun removeJsWhitespace(value: String): String = value.filterNot { it.isJsWhitespace() }
 

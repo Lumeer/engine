@@ -39,10 +39,26 @@ import io.lumeer.datafilters.model.LinkInstanceModel
 import io.lumeer.datafilters.model.LinkType
 import io.lumeer.datafilters.model.Query
 import io.lumeer.datafilters.model.QueryStem
+import io.lumeer.datafilters.util.StringMap
+import io.lumeer.datafilters.util.StringSet
 import io.lumeer.datafilters.util.escapeHtml
 import io.lumeer.datafilters.util.removeAccentFromString
 
 class FilterResult<D : DocumentModel, L : LinkInstanceModel>(
+    val documents: List<D>,
+    val linkInstances: List<L>,
+)
+
+/** DocumentsAndLinksData of @lumeer/data-filters 0.8.6: [dataByStems] is null when the query has no stems and no fulltexts. */
+class DocumentsAndLinksData<D : DocumentModel, L : LinkInstanceModel>(
+    val uniqueDocuments: List<D>,
+    val uniqueLinkInstances: List<L>,
+    val dataByStems: List<DocumentsAndLinksStemData<D, L>>? = null,
+)
+
+/** The documents and link instances of one stem; they can repeat (a link instance reached from several documents). */
+class DocumentsAndLinksStemData<D : DocumentModel, L : LinkInstanceModel>(
+    val stem: QueryStem,
     val documents: List<D>,
     val linkInstances: List<L>,
 )
@@ -66,15 +82,35 @@ private class FilterPipeline(
     val documents: List<DocumentModel> by lazy { dataResources.map { it as DocumentModel } }
 
     /** link instances by linked document id, in the original order */
-    val linksByDocumentId: Map<String, List<LinkInstanceModel>> by lazy {
-        val map = LinkedHashMap<String, MutableList<LinkInstanceModel>>()
+    val linksByDocumentId: StringMap<MutableList<LinkInstanceModel>> by lazy {
+        val map = StringMap<MutableList<LinkInstanceModel>>()
         for (link in dataResources) {
             link as LinkInstanceModel
             for (documentId in link.documentIds.distinct()) {
-                map.getOrPut(documentId) { mutableListOf() }.add(link)
+                val links = map[documentId] ?: mutableListOf<LinkInstanceModel>().also { map[documentId] = it }
+                links.add(link)
             }
         }
         map
+    }
+
+    /** positions of the documents by id */
+    val documentIndexesById: StringMap<MutableList<Int>> by lazy {
+        val map = StringMap<MutableList<Int>>()
+        documents.forEachIndexed { index, document ->
+            val indexes = map[document.id] ?: mutableListOf<Int>().also { map[document.id] = it }
+            indexes.add(index)
+        }
+        map
+    }
+
+    /** the documents with one of [ids], in the order of [documents] */
+    fun documentsByIds(ids: List<String>): List<DocumentModel> {
+        if (ids.isEmpty()) return emptyList()
+        val indexes = ArrayList<Int>()
+        for (id in ids.distinct()) documentIndexesById[id]?.let { indexes.addAll(it) }
+        if (indexes.size > 1) indexes.sort()
+        return indexes.map { documents[it] }
     }
 }
 
@@ -84,8 +120,8 @@ private class Filtered {
 }
 
 /**
- * Port of filterDocumentsAndLinksByQuery from @lumeer/data-filters.
- * The returned objects are the same instances that were passed in.
+ * Port of filterDocumentsAndLinksByQuery from @lumeer/data-filters as the engine used it (the old filters bundle, see
+ * [FilterContext.documentsFilter]). The returned objects are the same instances that were passed in.
  */
 fun <D : DocumentModel, L : LinkInstanceModel> filterDocumentsAndLinksByQuery(
     documents: List<D>,
@@ -97,17 +133,53 @@ fun <D : DocumentModel, L : LinkInstanceModel> filterDocumentsAndLinksByQuery(
     includeChildren: Boolean = false,
     includeNonLinkedDocuments: Boolean = false,
 ): FilterResult<D, L> {
+    val data = filterDocumentsAndLinks(
+        documents, collections, linkTypes, linkInstances, query, FilterContext(constraintData, documentsFilter = true),
+        includeChildren, includeNonLinkedDocuments,
+    )
+    return FilterResult(data.uniqueDocuments, data.uniqueLinkInstances)
+}
+
+/**
+ * filterDocumentsAndLinksDataByQuery of @lumeer/data-filters 0.8.6 (web-ui): the documents and link instances that meet
+ * the query, unique and per stem. Dates are formatted with the locale of the constraint data. The returned objects are
+ * the same instances that were passed in.
+ */
+fun <D : DocumentModel, L : LinkInstanceModel> filterDocumentsAndLinksDataByQuery(
+    documents: List<D>,
+    collections: List<Collection>,
+    linkTypes: List<LinkType>,
+    linkInstances: List<L>,
+    query: Query?,
+    constraintData: ConstraintData?,
+    includeChildren: Boolean = false,
+    includeNonLinkedDocuments: Boolean = false,
+): DocumentsAndLinksData<D, L> = filterDocumentsAndLinks(
+    documents, collections, linkTypes, linkInstances, query, FilterContext(constraintData, documentsFilter = false),
+    includeChildren, includeNonLinkedDocuments,
+)
+
+private fun <D : DocumentModel, L : LinkInstanceModel> filterDocumentsAndLinks(
+    documents: List<D>,
+    collections: List<Collection>,
+    linkTypes: List<LinkType>,
+    linkInstances: List<L>,
+    query: Query?,
+    context: FilterContext,
+    includeChildren: Boolean,
+    includeNonLinkedDocuments: Boolean,
+): DocumentsAndLinksData<D, L> {
     if (query == null || (query.stems.isEmpty() && query.fulltexts.isEmpty())) {
-        return FilterResult(paginate(documents, query), linkInstances)
+        return DocumentsAndLinksData(paginate(documents, query), linkInstances)
     }
-    val context = FilterContext(constraintData)
 
     var uniqueDocuments: List<DocumentModel> = emptyList()
     var uniqueLinkInstances: List<LinkInstanceModel> = emptyList()
+    val dataByStems = mutableListOf<DocumentsAndLinksStemData<D, L>>()
 
     val stems = query.stems.ifEmpty { collections.map { QueryStem(collectionId = it.id) } }
-    val documentsByCollections = documents.groupBy { it.collectionId }
-    val linkInstancesByLinkTypes = linkInstances.groupBy { it.linkTypeId }
+    val documentsByCollections = groupByStringKey(documents) { it.collectionId }
+    val linkInstancesByLinkTypes = lazy { groupByStringKey(linkInstances) { it.linkTypeId } }
     val escapedFulltexts = query.fulltexts.map { removeAccentFromString(escapeHtml(it)) }
 
     for (stem in stems) {
@@ -115,12 +187,14 @@ fun <D : DocumentModel, L : LinkInstanceModel> filterDocumentsAndLinksByQuery(
             collections, documentsByCollections, linkTypes, linkInstancesByLinkTypes,
             context, stem, escapedFulltexts, includeChildren, includeNonLinkedDocuments,
         )
+        @Suppress("UNCHECKED_CAST")
+        dataByStems.add(DocumentsAndLinksStemData(stem, filtered.allDocuments.toList() as List<D>, filtered.allLinkInstances.toList() as List<L>))
         uniqueDocuments = mergeById(uniqueDocuments, filtered.allDocuments)
         uniqueLinkInstances = mergeById(uniqueLinkInstances, filtered.allLinkInstances)
     }
 
     @Suppress("UNCHECKED_CAST")
-    return FilterResult(paginate(uniqueDocuments as List<D>, query), uniqueLinkInstances as List<L>)
+    return DocumentsAndLinksData(paginate(uniqueDocuments as List<D>, query), uniqueLinkInstances as List<L>, dataByStems)
 }
 
 /**
@@ -129,15 +203,26 @@ fun <D : DocumentModel, L : LinkInstanceModel> filterDocumentsAndLinksByQuery(
  */
 private fun <T : DataResource> mergeById(result: List<T>, next: List<T>): List<T> {
     if (result.isEmpty() || next.isEmpty()) return result.ifEmpty { next }
-    val ids = result.mapTo(HashSet()) { it.id }
+    val ids = StringSet()
+    for (item in result) ids.add(item.id)
     return result + next.filter { it.id !in ids }
 }
 
-private fun filterDocumentsAndLinksByStem(
+private fun <T> groupByStringKey(items: List<T>, key: (T) -> String): StringMap<MutableList<T>> {
+    val map = StringMap<MutableList<T>>()
+    for (item in items) {
+        val k = key(item)
+        val group = map[k] ?: mutableListOf<T>().also { map[k] = it }
+        group.add(item)
+    }
+    return map
+}
+
+private fun <D : DocumentModel, L : LinkInstanceModel> filterDocumentsAndLinksByStem(
     collections: List<Collection>,
-    documentsByCollections: Map<String, List<DocumentModel>>,
+    documentsByCollections: StringMap<MutableList<D>>,
     linkTypes: List<LinkType>,
-    linkInstancesByLinkTypes: Map<String, List<LinkInstanceModel>>,
+    linkInstancesByLinkTypes: Lazy<StringMap<MutableList<L>>>,
     context: FilterContext,
     stem: QueryStem,
     fulltexts: List<String>,
@@ -155,16 +240,16 @@ private fun filterDocumentsAndLinksByStem(
             }
             is LinkType -> {
                 filters = stem.linkFilters.filter { it.linkTypeId == resource.id }
-                dataResources = linkInstancesByLinkTypes[resource.id].orEmpty()
+                dataResources = linkInstancesByLinkTypes.value[resource.id].orEmpty()
             }
         }
         FilterPipeline(resource, dataResources, filters, fulltexts, stem.documentIds)
     }
 
     val currentPipeline = pipeline.firstOrNull() ?: return filtered
-    val pushedIds = pipeline.map { mutableSetOf<String>() }
+    val pushedIds = pipeline.map { StringSet() }
     val currentPushedIds = pushedIds[0]
-    val documentsMap = if (includeChildren) documentChildrenMap(currentPipeline.documents) else emptyMap()
+    val documentsMap = if (includeChildren) documentChildrenMap(currentPipeline.documents) else StringMap()
 
     for (document in currentPipeline.documents) {
         val dataValues = createDataValuesMap(document, currentPipeline.attributes, context)
@@ -215,7 +300,7 @@ private fun checkAndFillDataResources(
     pipeline: List<FilterPipeline>,
     filtered: Filtered,
     context: FilterContext,
-    pushedIds: List<MutableSet<String>>,
+    pushedIds: List<StringSet>,
     pipelineIndex: Int,
     fulltextFound: Boolean,
 ): Boolean {
@@ -244,8 +329,7 @@ private fun checkAndFillDataResources(
         return someLinkPassed
     } else {
         val previousLink = previousDataResource as LinkInstanceModel
-        val linkedIds = previousLink.documentIds.toSet()
-        val linkedDocuments = currentPipeline.documents.filter { linkedIds.contains(it.id) && dataMeetsFilters(it, currentPipeline, context) }
+        val linkedDocuments = currentPipeline.documentsByIds(previousLink.documentIds).filter { dataMeetsFilters(it, currentPipeline, context) }
         if (linkedDocuments.isEmpty() && containsAnyFilterInPipeline(pipeline, pipelineIndex)) {
             return false
         }
@@ -279,7 +363,8 @@ private fun pipelineContainsLinkByIds(pipeline: FilterPipeline, linkInstance: Li
 private fun containsAnyFilterInPipeline(pipeline: List<FilterPipeline>, fromIndex: Int): Boolean =
     pipeline.subList(fromIndex, pipeline.size).any { it.filters.isNotEmpty() }
 
-private fun getDocumentChildren(document: DocumentModel, documentsMap: Map<String, List<DocumentModel>>): List<DocumentModel> {
+private fun getDocumentChildren(document: DocumentModel, documentsMap: StringMap<MutableList<DocumentModel>>): List<DocumentModel> {
+    if (documentsMap[document.id] == null) return emptyList()
     val result = LinkedHashMap<String, DocumentModel>()
     val queue = ArrayDeque<DocumentModel>()
     queue.add(document)
@@ -291,11 +376,31 @@ private fun getDocumentChildren(document: DocumentModel, documentsMap: Map<Strin
         }
     }
     result.remove(document.id)
-    return result.values.toList()
+    // objectValues of a JS object: keys that are array indices ("12") come first, ascending
+    if (result.keys.none { isJsArrayIndexKey(it) }) return result.values.toList()
+    val (indices, others) = result.keys.partition { isJsArrayIndexKey(it) }
+    return (indices.sortedBy { it.toLong() } + others).map { result.getValue(it) }
 }
 
-private fun documentChildrenMap(documents: List<DocumentModel>): Map<String, List<DocumentModel>> =
-    documents.filter { !it.parentId.isNullOrEmpty() }.groupBy { it.parentId!! }
+/** A string that is an array index property key (canonical uint32 below 2^32 - 1) */
+private fun isJsArrayIndexKey(key: String): Boolean {
+    if (key.isEmpty() || key.length > 10) return false
+    if (key == "0") return true
+    if (key[0] !in '1'..'9' || !key.all { it in '0'..'9' }) return false
+    return key.toLong() <= 4294967294L
+}
+
+private fun documentChildrenMap(documents: List<DocumentModel>): StringMap<MutableList<DocumentModel>> {
+    val map = StringMap<MutableList<DocumentModel>>()
+    for (document in documents) {
+        val parentId = document.parentId
+        if (!parentId.isNullOrEmpty()) {
+            val children = map[parentId] ?: mutableListOf<DocumentModel>().also { map[parentId] = it }
+            children.add(document)
+        }
+    }
+    return map
+}
 
 private fun <D> paginate(documents: List<D>, query: Query?): List<D> {
     val page = query?.page ?: return documents
@@ -348,6 +453,7 @@ private fun collectAttributeLockFilters(lock: AttributeLock?): List<AttributeFil
     lock?.exceptionGroups.orEmpty().flatMap { group -> group.equation?.equations.orEmpty().mapNotNull { it.filter } }
 
 private fun createDataValuesMap(dataResource: DataResource, attributes: List<Attribute>, context: FilterContext): Map<String, DataValue> {
+    if (attributes.isEmpty()) return emptyMap()
     val map = LinkedHashMap<String, DataValue>()
     for (attribute in attributes) {
         map[attribute.id] = (attribute.constraint ?: UnknownConstraint).createDataValue(dataResource.value(attribute.id), context)

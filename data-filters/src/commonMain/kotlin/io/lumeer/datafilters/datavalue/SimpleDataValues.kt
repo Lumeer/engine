@@ -25,6 +25,7 @@ import io.lumeer.datafilters.util.jsString
 import io.lumeer.datafilters.util.jsStringOrEmpty
 import io.lumeer.datafilters.util.jsTrim
 import io.lumeer.datafilters.util.jsTruthy
+import io.lumeer.datafilters.util.toJsList
 import io.lumeer.datafilters.util.valueMeetFulltexts
 
 class FilesDataValue(val value: Any?) : DataValue {
@@ -52,7 +53,7 @@ class AddressDataValue(val value: Any?, private val fields: List<String>) : Data
 
     override fun format(): String {
         // JS isObject(): arrays are objects too and have none of the address fields
-        if (value is List<*>) return ""
+        if (toJsList(value) != null) return ""
         @Suppress("UNCHECKED_CAST")
         val address = value as? Map<String, Any?> ?: return jsStringOrEmpty(value)
         val nonEmptyFields = fields.filter { jsTruthy(address[it]) }

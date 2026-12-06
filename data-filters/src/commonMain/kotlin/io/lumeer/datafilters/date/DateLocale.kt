@@ -18,6 +18,9 @@
  */
 package io.lumeer.datafilters.date
 
+import io.lumeer.datafilters.util.escapeRegex
+import io.lumeer.datafilters.util.REGEX_END
+
 /**
  * moment.js locale data and the locale functions used for formatting and parsing (moment 2.31 locale definitions).
  * FR is the global locale the filters bundle parsed with; EN, CS and HU are the locales automations format and parse with.
@@ -112,7 +115,16 @@ internal abstract class DateLocale(val abbr: String) {
         }
     }
 
-    object Cs : DateLocale("cs") {
+    /** cs of moment 2.31 */
+    object Cs : CsLocale(false)
+
+    /**
+     * cs of moment 2.29.4 (bundled in @lumeer/data-filters 0.8.6), whose month names have the format and standalone
+     * forms swapped: "MMMM YYYY" gives the genitive ("ledna 2026"), "D MMMM" the nominative.
+     */
+    object Cs2294 : CsLocale(true)
+
+    open class CsLocale(private val swappedMonths: Boolean) : DateLocale("cs") {
         override val dow = 1
         override val doy = 4
         override val longDateFormats = mapOf("LT" to "H:mm", "LTS" to "H:mm:ss", "L" to "DD.MM.YYYY", "LL" to "D. MMMM YYYY", "LLL" to "D. MMMM YYYY H:mm", "LLLL" to "dddd D. MMMM YYYY H:mm", "l" to "D. M. YYYY")
@@ -121,10 +133,14 @@ internal abstract class DateLocale(val abbr: String) {
         private val isFormat = Regex("DD?[o.]?(\\[[^\\[\\]]*\\]|\\s)+MMMM")
         private val shortNames = "led_úno_bře_dub_kvě_čvn_čvc_srp_zář_říj_lis_pro".split("_")
         private val monthsParseRegexes = listOf("^led", "^úno", "^bře", "^dub", "^kvě", "^(čvn|červen$|června)", "^(čvc|červenec|července)", "^srp", "^zář", "^říj", "^lis", "^pro")
-            .map { Regex(it.replace("$", "\\z"), RegexOption.IGNORE_CASE) }
+            .map { Regex(it.replace("$", REGEX_END), RegexOption.IGNORE_CASE) }
         private val monthsRegexValue = Regex("^(leden|únor|březen|duben|květen|červenec|července|červen|června|srpen|září|říjen|listopad|prosinec|led|úno|bře|dub|kvě|čvn|čvc|srp|zář|říj|lis|pro)", RegexOption.IGNORE_CASE)
 
-        override fun months(month: Int, format: String): String = (if (isFormat.containsMatchIn(format)) this.format else standalone)[month]
+        override fun months(month: Int, format: String): String = if (swappedMonths) {
+            (if (MONTHS_IN_FORMAT.containsMatchIn(format)) standalone else this.format)[month]
+        } else {
+            (if (isFormat.containsMatchIn(format)) this.format else standalone)[month]
+        }
         override fun monthsShort(month: Int, format: String): String = shortNames[month]
         override val weekdays = "neděle_pondělí_úterý_středa_čtvrtek_pátek_sobota".split("_")
         override val weekdaysShort = "ne_po_út_st_čt_pá_so".split("_")
@@ -160,7 +176,7 @@ internal abstract class DateLocale(val abbr: String) {
 
         // monthsParseExact: computeMonthsParse and handleStrictParse
         private val monthsRegexValue: Regex by lazy {
-            val mixed = (0 until 12).flatMap { listOf(regexEscape(monthNames[it]), regexEscape(monthShortNames[it])) }.sortedByDescending { it.length }
+            val mixed = (0 until 12).flatMap { listOf(escapeRegex(monthNames[it]), escapeRegex(monthShortNames[it])) }.sortedByDescending { it.length }
             Regex("^(" + mixed.joinToString("|") + ")", RegexOption.IGNORE_CASE)
         }
         override val monthsRegex get() = monthsRegexValue
@@ -190,7 +206,7 @@ internal abstract class DateLocale(val abbr: String) {
         override val weekdaysShort = listOf("dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam.")
         override val weekdaysMin = listOf("di", "lu", "ma", "me", "je", "ve", "sa")
         private val weekdaysRegexValue: Regex by lazy {
-            val pieces = (0 until 7).flatMap { listOf(weekdaysMin[it], weekdaysShort[it], weekdays[it]) }.map { regexEscape(it) }
+            val pieces = (0 until 7).flatMap { listOf(weekdaysMin[it], weekdaysShort[it], weekdays[it]) }.map { escapeRegex(it) }
             Regex("^(" + pieces.sortedByDescending { it.length }.joinToString("|") + ")", RegexOption.IGNORE_CASE)
         }
         override fun months(month: Int, format: String): String = error("fr formatting is not used")
@@ -332,7 +348,8 @@ internal abstract class DateLocale(val abbr: String) {
             }
         }
 
-        private fun range(from: Int, to: Int): String = "\\x{" + from.toString(16) + "}-\\x{" + to.toString(16) + "}"
+        // \uXXXX: the same in java.util.regex and JS RegExp (\x{...} is Java only)
+        private fun range(from: Int, to: Int): String = "\\u" + from.toString(16).padStart(4, '0') + "-\\u" + to.toString(16).padStart(4, '0')
 
         /** matchWord of moment */
         val MATCH_WORD = Regex(
@@ -340,9 +357,6 @@ internal abstract class DateLocale(val abbr: String) {
                 "[" + range(0x600, 0x6FF) + "/]{1,256}(\\s*?[" + range(0x600, 0x6FF) + "]{1,256}){1,2}",
             RegexOption.IGNORE_CASE,
         )
-
-        private val REGEX_SPECIAL = Regex("[-/\\\\^$*+?.()|\\[\\]{}]")
-        fun regexEscape(s: String): String = s.replace(REGEX_SPECIAL) { "\\" + it.value }
 
         /** all locales of moment-with-locales 2.31 */
         private val MOMENT_LOCALES: Set<String> = setOf("en", "af", "am-et", "ar-dz", "ar-kw", "ar-ly", "ar-ma", "ar-ps", "ar-sa", "ar-tn", "ar", "az", "be", "bg", "bm", "bn-bd", "bn", "bo", "br", "bs", "ca", "cs", "cv", "cy", "da", "de-at", "de-ch", "de", "dv", "el", "en-au", "en-ca", "en-gb", "en-ie", "en-il", "en-in", "en-nz", "en-sg", "eo", "es-do", "es-mx", "es-us", "es", "et", "eu", "fa", "fi", "fil", "fo", "fr-ca", "fr-ch", "fr", "fy", "ga", "gd", "gl", "gom-deva", "gom-latn", "gu", "he", "hi", "hr", "hu", "hy-am", "id", "is", "it-ch", "it", "ja", "jv", "ka", "kk", "km", "kn", "ko", "ku-kmr", "ku", "ky", "lb", "lo", "lt", "lv", "me", "mi", "mk", "ml", "mn", "mr", "ms-my", "ms", "mt", "my", "nb", "ne", "nl-be", "nl", "nn", "oc-lnc", "pa-in", "pl", "ps", "pt-br", "pt", "ro", "ru", "sd", "se", "si", "sk", "sl", "sq", "sr-cyrl", "sr", "ss", "sv", "sw", "ta", "te", "tet", "tg", "th", "tk", "tl-ph", "tlh", "tr", "tzl", "tzm-latn", "tzm", "ug-cn", "uk", "ur", "uz-latn", "uz", "vi", "x-pseudo", "yo", "zh-cn", "zh-hk", "zh-mo", "zh-tw")
@@ -375,6 +389,20 @@ internal abstract class DateLocale(val abbr: String) {
             val language = key.substringBefore("-")
             val alias = LANGUAGE_ALIASES[language] ?: return key
             return alias + key.substring(language.length)
+        }
+
+        // moment MONTHS_IN_FORMAT
+        internal val MONTHS_IN_FORMAT = Regex("D[oD]?(\\[[^\\[\\]]*\\]|\\s)+MMMM?")
+
+        /**
+         * momentDate.locale(key) of the moment copy bundled in @lumeer/data-filters 0.8.6 (2.29.4 with the locales en, en-gb, sk,
+         * cs, de, es and fr): other keys are not found and the date keeps the global locale "fr".
+         */
+        fun bundledMomentLocale(key: String): DateLocale = when (key) {
+            "en" -> En
+            "cs" -> Cs2294
+            "en-gb", "sk", "de", "es" -> supported(key)
+            else -> supported("fr")
         }
 
         /**
