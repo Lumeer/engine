@@ -19,6 +19,7 @@
 
 package io.lumeer.core.facade;
 
+import io.lumeer.api.model.Collection;
 import io.lumeer.api.model.Constraint;
 import io.lumeer.api.model.Document;
 import io.lumeer.api.model.DocumentLinks;
@@ -30,7 +31,9 @@ import io.lumeer.core.adapter.LinkInstanceAdapter;
 import io.lumeer.core.adapter.LinkTypeAdapter;
 import io.lumeer.core.constraint.ConstraintManager;
 import io.lumeer.core.exception.BadFormatException;
+import io.lumeer.core.exception.NoLinkInstancePermissionException;
 import io.lumeer.core.facade.configuration.DefaultConfigurationProducer;
+import io.lumeer.core.util.DocumentUtils;
 import io.lumeer.core.util.LinkInstanceUtils;
 import io.lumeer.core.util.Tuple;
 import io.lumeer.engine.api.data.DataDocument;
@@ -38,6 +41,8 @@ import io.lumeer.engine.api.event.CreateLinkInstance;
 import io.lumeer.engine.api.event.ImportLinkTypeContent;
 import io.lumeer.engine.api.event.SetDocumentLinks;
 import io.lumeer.engine.api.event.UpdateLinkInstance;
+import io.lumeer.storage.api.dao.CollectionDao;
+import io.lumeer.storage.api.dao.DataDao;
 import io.lumeer.storage.api.dao.DocumentDao;
 import io.lumeer.storage.api.dao.LinkDataDao;
 import io.lumeer.storage.api.dao.LinkInstanceDao;
@@ -73,6 +78,12 @@ public class LinkInstanceFacade extends AbstractFacade {
 
    @Inject
    private DocumentDao documentDao;
+
+   @Inject
+   private CollectionDao collectionDao;
+
+   @Inject
+   private DataDao dataDao;
 
    @Inject
    private DefaultConfigurationProducer configurationProducer;
@@ -380,15 +391,29 @@ public class LinkInstanceFacade extends AbstractFacade {
       return adapter.mapLinkInstanceData(linkInstance);
    }
 
+   /**
+    * Removes and creates links of one document in one link type.
+    *
+    * Every created link must connect the given document. Every removed link must belong to the given link type
+    * and connect the given document, and the user must be allowed to delete either the link itself or the document:
+    * who may delete a row may also remove the links leading to it. Links that do not exist any more are skipped.
+    * Nothing is changed when any of the links is refused.
+    */
    public List<LinkInstance> setDocumentLinks(final String linkTypeId, final DocumentLinks documentLinks) {
-      LinkType linkType = checkCreateLinks(linkTypeId);
-      checkDocumentsExists(Collections.singletonList(documentLinks.getDocumentId()));
+      final LinkType linkType = checkCreateLinks(linkTypeId);
+      final String documentId = documentLinks.getDocumentId();
+      checkDocumentsExists(Collections.singletonList(documentId));
 
-      List<LinkInstance> deletedLinkInstances = linkInstanceDao.getLinkInstances(new HashSet<>(documentLinks.getRemovedLinkInstancesIds()));
-      linkInstanceDao.deleteLinkInstances(documentLinks.getRemovedLinkInstancesIds());
+      final List<LinkInstance> linkInstances = documentLinks.getCreatedLinkInstances().stream()
+                                                            .peek(linkInstance -> linkInstance.setLinkTypeId(linkTypeId)).collect(Collectors.toList());
+      checkCreatedDocumentLinks(documentId, linkInstances);
 
-      List<LinkInstance> linkInstances = documentLinks.getCreatedLinkInstances().stream()
-                                                      .peek(linkInstance -> linkInstance.setLinkTypeId(linkTypeId)).collect(Collectors.toList());
+      final List<LinkInstance> deletedLinkInstances = checkRemovedDocumentLinks(linkType, documentId, documentLinks.getRemovedLinkInstancesIds());
+      if (!deletedLinkInstances.isEmpty()) {
+         final Set<String> deletedIds = deletedLinkInstances.stream().map(LinkInstance::getId).collect(Collectors.toSet());
+         linkInstanceDao.deleteLinkInstances(new ArrayList<>(deletedIds));
+         linkDataDao.deleteData(linkTypeId, deletedIds);
+      }
 
       List<LinkInstance> createdLinkInstances = Collections.emptyList();
       if (linkInstances.size() > 0) {
@@ -396,10 +421,60 @@ public class LinkInstanceFacade extends AbstractFacade {
       }
 
       if (setDocumentLinksEvent != null) {
-         setDocumentLinksEvent.fire(new SetDocumentLinks(documentLinks.getDocumentId(), createdLinkInstances, deletedLinkInstances));
+         setDocumentLinksEvent.fire(new SetDocumentLinks(documentId, createdLinkInstances, deletedLinkInstances));
       }
 
       return createdLinkInstances;
+   }
+
+   private void checkCreatedDocumentLinks(final String documentId, final List<LinkInstance> linkInstances) {
+      if (linkInstances.isEmpty()) {
+         return;
+      }
+
+      linkInstances.forEach(linkInstance -> {
+         if (linkInstance.getDocumentIds() == null || !linkInstance.getDocumentIds().contains(documentId)) {
+            throw new BadFormatException("The created link does not connect the document: " + documentId);
+         }
+      });
+      checkLinkDocumentsExists(linkInstances);
+   }
+
+   // returns the stored links to remove, all of them checked
+   private List<LinkInstance> checkRemovedDocumentLinks(final LinkType linkType, final String documentId, final List<String> removedIds) {
+      if (removedIds.isEmpty()) {
+         return Collections.emptyList();
+      }
+
+      final List<LinkInstance> stored = linkInstanceDao.getLinkInstances(new HashSet<>(removedIds));
+      if (stored.isEmpty()) {
+         return stored;
+      }
+
+      // the document is read only when a link cannot be deleted in its own right
+      Boolean canDeleteDocument = null;
+      for (final LinkInstance linkInstance : stored) {
+         if (!linkType.getId().equals(linkInstance.getLinkTypeId()) || linkInstance.getDocumentIds() == null || !linkInstance.getDocumentIds().contains(documentId)) {
+            throw new NoLinkInstancePermissionException(linkInstance);
+         }
+
+         if (!permissionsChecker.canDeleteLinkInstance(linkType, linkInstance)) {
+            if (canDeleteDocument == null) {
+               canDeleteDocument = canDeleteDocument(documentId);
+            }
+            if (!canDeleteDocument) {
+               throw new NoLinkInstancePermissionException(linkInstance);
+            }
+         }
+      }
+
+      return stored;
+   }
+
+   private boolean canDeleteDocument(final String documentId) {
+      final Document document = DocumentUtils.loadDocumentWithData(documentDao, dataDao, documentId);
+      final Collection collection = collectionDao.getCollectionById(document.getCollectionId());
+      return permissionsChecker.canDeleteDocuments(collection, document);
    }
 
    private LinkType checkCreateLinks(String linkTypeId) {
