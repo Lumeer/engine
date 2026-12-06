@@ -186,11 +186,12 @@ class Decimal private constructor(
         }
 
         private fun create(negative: Boolean, rawDigits: String, rawExponent: Int): Decimal {
-            val digits = rawDigits.trimStart('0')
-            if (digits.isEmpty()) {
-                return ZERO
-            }
-            val trimmed = digits.trimEnd('0')
+            val digits = Digits.strip(rawDigits)
+            if (digits == "0") return ZERO
+            // a loop: trimEnd('0') allocates a char array per call on JS
+            var end = digits.length
+            while (end > 0 && digits[end - 1] == '0') end--
+            val trimmed = if (end == digits.length) digits else digits.substring(0, end)
             return Decimal(negative, trimmed, rawExponent + digits.length - trimmed.length)
         }
 

@@ -78,7 +78,13 @@ internal class DateInstant private constructor(
     private val fields: Fields
         get() = cachedFields?.takeIf { it.wall == wall } ?: Fields(wall).also { cachedFields = it }
 
-    fun clone(): DateInstant = DateInstant(ctx, isUtc, isValid, wall, offset)
+    /**
+     * The locale of the moment for locale weeks when it is not the global "fr": momentDate.locale(key) in
+     * @lumeer/data-filters 0.8.6 format() changes it.
+     */
+    var weekLocale: DateLocale? = null
+
+    fun clone(): DateInstant = DateInstant(ctx, isUtc, isValid, wall, offset).also { it.weekLocale = weekLocale }
 
     // ---- getters
 
@@ -99,7 +105,7 @@ internal class DateInstant private constructor(
     fun quarter(): Int = (month() + 1 + 2) / 3
 
     /** Locale weekday (moment's global locale "fr": Monday = 0) */
-    fun weekday(): Int = (day() + 7 - LOCALE_DOW) % 7
+    fun weekday(): Int = (day() + 7 - (weekLocale?.dow ?: LOCALE_DOW)) % 7
 
     /** "en" weekday used when formatting */
     fun weekdayEn(): Int = (day() + 7 - EN_DOW) % 7
@@ -107,7 +113,7 @@ internal class DateInstant private constructor(
     fun isoWeekday(): Int = if (day() == 0) 7 else day()
 
     /** Locale week (moment's global locale "fr", ISO-like weeks) */
-    fun week(): Int = weekOfYear(this, LOCALE_DOW, LOCALE_DOY).first
+    fun week(): Int = weekOfYear(this, weekLocale?.dow ?: LOCALE_DOW, weekLocale?.doy ?: LOCALE_DOY).first
 
     /** "en" week and week year used when formatting */
     fun weekEn(): Int = weekOfYear(this, EN_DOW, EN_DOY).first

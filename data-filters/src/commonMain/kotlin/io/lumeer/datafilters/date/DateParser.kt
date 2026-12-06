@@ -18,6 +18,7 @@
  */
 package io.lumeer.datafilters.date
 
+import io.lumeer.datafilters.util.escapeRegex
 import io.lumeer.datafilters.util.jsString
 import io.lumeer.datafilters.util.stringToJsNumber
 import kotlin.math.abs
@@ -38,7 +39,6 @@ internal object DateParser {
 
     private val leadingInteger = Regex("^\\s*([+-]?\\d+)")
     private val offsetChunks = Regex("([+\\-]|\\d\\d)", RegexOption.IGNORE_CASE)
-    private val regexSpecial = Regex("[-/\\\\^$*+?.()|\\[\\]{}]")
     private val formatEscapes = Regex("\\\\(\\[)|\\\\(\\])|\\[([^\\]\\[]*)\\]|\\\\(.)")
     private val aspNetJsonRegex = Regex("^/?Date\\((-?\\d+)", RegexOption.IGNORE_CASE)
 
@@ -183,9 +183,7 @@ internal object DateParser {
         return if (minutes == 0.0) 0.0 else if (parts[0] == "+") minutes else -minutes
     }
 
-    private fun regexEscape(s: String): String = s.replace(regexSpecial) { "\\" + it.value }
-
-    private fun unescapeFormat(s: String): String = regexEscape(
+    private fun unescapeFormat(s: String): String = escapeRegex(
         s.replaceFirst("\\", "").replace(formatEscapes) { m ->
             m.groupValues[1].ifEmpty { m.groupValues[2].ifEmpty { m.groupValues[3].ifEmpty { m.groupValues[4] } } }
         }
@@ -634,7 +632,58 @@ internal object DateParser {
         if (millis.isNaN() || abs(millis) > 8.64e15) DateInstant.invalid(config.ctx, config.isUtc) else create()
 
     /** moment(value) / moment.utc(value) for a string without format */
-    fun parse(input: String, utc: Boolean, ctx: TimeContext, jsDateParse: ((String) -> Double)? = null, locale: DateLocale = DateLocale.Fr, latest: Boolean = false): DateInstant {
+    fun parse(input: String, utc: Boolean, ctx: TimeContext, jsDateParse: ((String) -> Double)? = null, locale: DateLocale = DateLocale.Fr, latest: Boolean = false): DateInstant =
+        parseIsoInstant(input, utc, ctx) ?: parseGeneral(input, utc, ctx, jsDateParse, locale, latest)
+
+    private fun digit(input: String, index: Int): Int = input[index] - '0'
+
+    private fun number(input: String, from: Int, length: Int): Int {
+        var result = 0
+        for (i in from until from + length) {
+            val d = digit(input, i)
+            if (d < 0 || d > 9) return -1
+            result = result * 10 + d
+        }
+        return result
+    }
+
+    /**
+     * Fast path of [parse] for the ISO instants stored by Lumeer ("2026-11-25T17:00:00.000Z", "...+0100", "...+01:00"):
+     * the same result as moment's ISO parsing, null for any other input (parsed by [parseGeneral]).
+     */
+    internal fun parseIsoInstant(input: String, utc: Boolean, ctx: TimeContext): DateInstant? {
+        val length = input.length
+        if (length != 24 && length != 28 && length != 29) return null
+        if (input[4] != '-' || input[7] != '-' || input[10] != 'T' || input[13] != ':' || input[16] != ':' || input[19] != '.') return null
+        val year = number(input, 0, 4)
+        val month = number(input, 5, 2)
+        val day = number(input, 8, 2)
+        val hours = number(input, 11, 2)
+        val minutes = number(input, 14, 2)
+        val seconds = number(input, 17, 2)
+        val millis = number(input, 20, 3)
+        if (year < 0 || month < 1 || month > 12 || day < 1 || hours < 0 || hours > 23 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59 || millis < 0) return null
+        if (day > Civil.daysInMonth(year.toLong(), (month - 1).toLong())) return null
+        val offsetMinutes = when (length) {
+            24 -> if (input[23] == 'Z') 0 else return null
+            else -> {
+                val sign = when (input[23]) {
+                    '+' -> 1
+                    '-' -> -1
+                    else -> return null
+                }
+                val offsetHours = number(input, 24, 2)
+                val offsetMinutes = if (length == 28) number(input, 26, 2) else if (input[26] == ':') number(input, 27, 2) else -1
+                if (offsetHours < 0 || offsetMinutes < 0) return null
+                sign * (offsetHours * 60 + offsetMinutes)
+            }
+        }
+        val wall = Civil.fieldsToMillis(year.toLong(), (month - 1).toLong(), day.toLong(), hours.toLong(), minutes.toLong(), seconds.toLong(), millis.toLong())
+        return DateInstant.fromInstant(ctx, utc, wall - offsetMinutes * 60_000L)
+    }
+
+    /** [parse] without the fast path */
+    internal fun parseGeneral(input: String, utc: Boolean, ctx: TimeContext, jsDateParse: ((String) -> Double)? = null, locale: DateLocale = DateLocale.Fr, latest: Boolean = false): DateInstant {
         val aspNet = aspNetJsonRegex.find(input)
         if (aspNet != null) {
             return DateInstant.fromInstant(ctx, utc, aspNet.groupValues[1].toLong())

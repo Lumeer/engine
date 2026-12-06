@@ -141,7 +141,11 @@ class ConstraintData(
     val timezone: String? = null,
     val locale: String? = null,
     val nowMillis: Long? = null,
+    /** views for the View constraint (web-ui; the engine has none) */
+    val views: List<View> = emptyList(),
 )
+
+class View(val id: String?, val name: String?)
 
 enum class EquationOperator(val value: String) {
     Or("or"),

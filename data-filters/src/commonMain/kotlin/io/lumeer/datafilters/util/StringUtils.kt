@@ -18,6 +18,20 @@
  */
 package io.lumeer.datafilters.util
 
+private val REGEX_SPECIAL = Regex("[-/\\\\^$*+?.()|\\[\\]{}]")
+
+/**
+ * escapeRegExp of moment and numbro. "-" becomes \x2d: Kotlin/JS compiles regexes in unicode mode, where "\-" is only
+ * allowed inside a character class; \x2d means "-" everywhere, also in java.util.regex.
+ */
+internal fun escapeRegex(s: String): String = s.replace(REGEX_SPECIAL) { if (it.value == "-") "\\x2d" else "\\" + it.value }
+
+/**
+ * End of input in a regex pattern for java.util.regex and JS: \z is not supported in JS (a SyntaxError in unicode mode)
+ * and "$" matches before a final line terminator in Java.
+ */
+internal const val REGEX_END = "(?![\\s\\S])"
+
 private val FORMATTING_TAGS = listOf("strong", "em", "i", "sup", "sub", "u", "strike", "s", "del", "cite", "code", "b", "span", "p", "br", "a")
 private val TAGS = FORMATTING_TAGS.joinToString("|")
 
@@ -33,6 +47,8 @@ private val TITLE_WORD_REGEX = Regex("[A-Za-z0-9_][^${JS_WHITESPACE}]*")
 
 /** @lumeer/utils stripTextHtmlTags */
 internal fun stripTextHtmlTags(text: String?, keepFormattingTags: Boolean = true): String {
+    // no tags and no class attribute: only the trim does something
+    if (text != null && !text.contains("<") && !text.contains("class=")) return jsTrim(text)
     val withoutTags = if (keepFormattingTags) {
         jsTrim((text ?: "").replace(NOT_FORMATTING_TAGS_REGEX, " "))
     } else {
