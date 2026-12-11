@@ -309,6 +309,12 @@ public class DocumentFacade extends AbstractFacade {
                                       .map(linkInstanceId -> checkCreateLinks(linkInstanceId.getLinkTypeId()))
                                       .collect(Collectors.toMap(LinkType::getId, Function.identity()));
 
+      // a link that exists already is only moved to other documents, the user must be allowed to edit it
+      final Map<String, LinkInstance> storedLinksMap = new HashMap<>();
+      linkInstances.stream()
+                   .filter(linkInstance -> linkInstance.getId() != null)
+                   .forEach(linkInstance -> storedLinksMap.computeIfAbsent(linkInstance.getId(), linkInstanceFacade::getLinkInstanceToEdit));
+
       permissionsChecker.checkDocumentLimits(documents);
 
       if (documents.isEmpty()) {
@@ -336,7 +342,10 @@ public class DocumentFacade extends AbstractFacade {
          if (previousDocumentId != null && linkInstance != null) {
             linkInstance.setDocumentIds(Arrays.asList(previousDocumentId, currentDocumentId));
             if (linkInstance.getId() != null) {
-               var updatedLinkInstance = linkInstanceDao.updateLinkInstance(linkInstance.getId(), linkInstance);
+               // nothing but the documents is taken from the request
+               var storedLinkInstance = storedLinksMap.get(linkInstance.getId());
+               storedLinkInstance.setDocumentIds(linkInstance.getDocumentIds());
+               var updatedLinkInstance = linkInstanceDao.updateLinkInstance(storedLinkInstance.getId(), storedLinkInstance);
                updatedLinkInstance.setData(linkInstance.getData());
                createdLinks.add(updatedLinkInstance);
             } else {
@@ -603,6 +612,7 @@ public class DocumentFacade extends AbstractFacade {
                            .collect(Collectors.toMap(DataDocument::getId, d -> d));
       final List<Document> originalDocuments = documentDao.getDocumentsByIds(new HashSet<>(documentIds))
                                                           .stream().peek(document -> document.setData(dataMap.getOrDefault(document.getId(), new DataDocument())))
+                                                          .filter(document -> collectionId.equals(document.getCollectionId())) // the rights are checked on this collection only
                                                           .filter(document -> permissionsChecker.canEditDocument(collection, document))
                                                           .collect(Collectors.toList());
 
@@ -741,7 +751,7 @@ public class DocumentFacade extends AbstractFacade {
    }
 
    private Document checkEditDocument(Collection collection, String documentId) {
-      final Document document = DocumentUtils.loadDocumentWithData(documentDao, dataDao, documentId);
+      final Document document = loadDocumentOfCollection(collection, documentId);
       permissionsChecker.checkEditDocument(collection, document);
       return document;
    }
@@ -759,8 +769,17 @@ public class DocumentFacade extends AbstractFacade {
    }
 
    private Document checkReadDocument(Collection collection, String documentId) {
-      final Document document = DocumentUtils.loadDocumentWithData(documentDao, dataDao, documentId);
+      final Document document = loadDocumentOfCollection(collection, documentId);
       permissionsChecker.checkReadDocument(collection, document);
+      return document;
+   }
+
+   // the rights on a collection say nothing about the documents of other collections
+   private Document loadDocumentOfCollection(final Collection collection, final String documentId) {
+      final Document document = DocumentUtils.loadDocumentWithData(documentDao, dataDao, documentId);
+      if (!collection.getId().equals(document.getCollectionId())) {
+         throw new ResourceNotFoundException(ResourceType.DOCUMENT);
+      }
       return document;
    }
 
