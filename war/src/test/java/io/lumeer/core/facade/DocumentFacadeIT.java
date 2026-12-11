@@ -324,6 +324,42 @@ public class DocumentFacadeIT extends IntegrationTestBase {
    }
 
    @Test
+   public void testDuplicateDocumentsSkipsDocumentsOfAnotherCollection() {
+      final var c1 = createCollection("c1");
+      final Document own = createDocument(c1, new Document(new DataDocument("a1", "v11")));
+      final Document foreign = storeDocument(collection);
+
+      final var duplicatedDocuments = documentFacade.duplicateDocuments(c1.getId(), List.of(own.getId(), foreign.getId()));
+
+      assertThat(duplicatedDocuments).hasSize(1);
+      assertThat(duplicatedDocuments.get(0).getCollectionId()).isEqualTo(c1.getId());
+      assertThat(documentDao.getDocumentsByCollection(collection.getId())).extracting(Document::getId).containsExactly(foreign.getId());
+   }
+
+   @Test
+   public void testRunRuleRefusesDocumentOfAnotherCollection() {
+      final var c1 = createCollection("c1");
+      final var action = new Attribute("a1");
+      action.setName("Col1");
+      action.setConstraint(new Constraint(ConstraintType.Action, Map.of("rule", "r1")));
+      c1.setAttributes(Set.of(action));
+      c1.setRules(Map.of("r1", new Rule("r1", Rule.RuleType.BLOCKLY, Rule.RuleTiming.ALL, new DataDocument())));
+      collectionDao.updateCollection(c1.getId(), c1, null);
+      final Document foreign = storeDocument(collection);
+
+      assertThatThrownBy(() -> documentFacade.runRule(c1.getId(), foreign.getId(), "a1", null))
+            .isInstanceOf(ResourceNotFoundException.class);
+   }
+
+   // a document the user has no rights to, stored without the facade
+   private Document storeDocument(final Collection collection) {
+      final Document document = new Document(new DataDocument());
+      document.setCollectionId(collection.getId());
+      document.setCreatedBy("somebodyElse");
+      return documentDao.createDocument(document);
+   }
+
+   @Test
    public void testUpdateDocumentData() {
       Collection storedCollection = collectionFacade.getCollection(collection.getId());
       setCollectionUserRoles(storedCollection, Set.of(new Role(RoleType.Read), new Role(RoleType.DataContribute)));

@@ -56,7 +56,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import jakarta.annotation.PostConstruct;
@@ -209,13 +208,16 @@ public class LinkInstanceFacade extends AbstractFacade {
       final LinkType linkType = linkTypeAndInstance.getFirst();
       final LinkInstance stored = linkTypeAndInstance.getSecond();
       final LinkInstance originalLinkInstance = new LinkInstance(stored);
-      final String linkTypeId = Objects.requireNonNullElse(linkInstance.getLinkTypeId(), stored.getLinkTypeId());
+
+      // the rights are checked on the stored link type and the data of the link are kept with it
+      if (linkInstance.getLinkTypeId() != null && !linkInstance.getLinkTypeId().equals(stored.getLinkTypeId())) {
+         throw new BadFormatException("The link type of a link cannot be changed.");
+      }
 
       linkTypeAdapter.updateLinkTypeMetadata(linkType, Collections.emptySet(), Collections.emptySet());
 
       final DataDocument data = linkDataDao.getData(linkType.getId(), linkInstanceId);
       stored.setDocumentIds(linkInstance.getDocumentIds());
-      stored.setLinkTypeId(linkTypeId);
 
       final LinkInstance updatedLinkInstance = updateLinkInstance(stored, data, originalLinkInstance);
 
@@ -475,6 +477,13 @@ public class LinkInstanceFacade extends AbstractFacade {
       final Document document = DocumentUtils.loadDocumentWithData(documentDao, dataDao, documentId);
       final Collection collection = collectionDao.getCollectionById(document.getCollectionId());
       return permissionsChecker.canDeleteDocuments(collection, document);
+   }
+
+   /**
+    * @return the stored link, when the user is allowed to edit it.
+    */
+   public LinkInstance getLinkInstanceToEdit(final String linkInstanceId) {
+      return checkEditLink(linkInstanceId).getSecond();
    }
 
    private LinkType checkCreateLinks(String linkTypeId) {

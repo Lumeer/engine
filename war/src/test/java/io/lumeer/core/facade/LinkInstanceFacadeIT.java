@@ -353,6 +353,49 @@ public class LinkInstanceFacadeIT extends IntegrationTestBase {
    }
 
    @Test
+   public void testUpdateLinkInstanceRefusesAnotherLinkType() {
+      setLinkTypePermissions(linkTypeDao.getLinkType(linkTypeId1), Set.of(new Role(RoleType.Read), new Role(RoleType.DataWrite)), true);
+      final LinkInstance link = storeLink(linkTypeId1, documentIdsColl1.get(0), documentIdsColl2.get(0), "somebodyElse");
+
+      final LinkInstance moved = new LinkInstance(linkTypeId2, Arrays.asList(documentIdsColl1.get(0), documentIdsColl2.get(0)));
+      assertThatThrownBy(() -> linkInstanceFacade.updateLinkInstance(link.getId(), moved))
+            .isInstanceOf(BadFormatException.class);
+      assertThat(linkInstanceDao.getLinkInstance(link.getId()).getLinkTypeId()).isEqualTo(linkTypeId1);
+
+      // the documents can be changed, with the link type given or left out
+      final LinkInstance relinked = new LinkInstance(null, Arrays.asList(documentIdsColl1.get(1), documentIdsColl2.get(1)));
+      linkInstanceFacade.updateLinkInstance(link.getId(), relinked);
+      final LinkInstance stored = linkInstanceDao.getLinkInstance(link.getId());
+      assertThat(stored.getLinkTypeId()).isEqualTo(linkTypeId1);
+      assertThat(stored.getDocumentIds()).containsExactly(documentIdsColl1.get(1), documentIdsColl2.get(1));
+   }
+
+   @Test
+   public void testDocumentsChainMovesOnlyLinksTheUserCanEdit() {
+      setLinkTypePermissions(linkTypeDao.getLinkType(linkTypeId1), Set.of(new Role(RoleType.Read), new Role(RoleType.DataContribute)), true);
+      final LinkInstance link = storeLink(linkTypeId1, documentIdsColl1.get(0), documentIdsColl2.get(0), "somebodyElse");
+
+      // the chain starts in the first document of the link and goes to a document that exists already
+      final Document target = new Document(new DataDocument());
+      target.setId(documentIdsColl2.get(1));
+      final LinkInstance moved = new LinkInstance(linkTypeId2, Arrays.asList(documentIdsColl1.get(1), documentIdsColl2.get(0)));
+      moved.setId(link.getId());
+      moved.setCreatedBy(user.getId());
+
+      assertThatThrownBy(() -> documentFacade.createDocumentsChain(List.of(target), List.of(moved)))
+            .isInstanceOf(NoLinkInstancePermissionException.class);
+      assertThat(linkInstanceDao.getLinkInstance(link.getId()).getDocumentIds()).containsExactly(documentIdsColl1.get(0), documentIdsColl2.get(0));
+
+      setLinkTypePermissions(linkTypeDao.getLinkType(linkTypeId1), Set.of(new Role(RoleType.Read), new Role(RoleType.DataWrite)), true);
+      documentFacade.createDocumentsChain(List.of(target), List.of(moved));
+
+      final LinkInstance stored = linkInstanceDao.getLinkInstance(link.getId());
+      assertThat(stored.getDocumentIds()).containsExactly(documentIdsColl1.get(1), documentIdsColl2.get(1));
+      assertThat(stored.getLinkTypeId()).isEqualTo(linkTypeId1);
+      assertThat(stored.getCreatedBy()).isEqualTo("somebodyElse");
+   }
+
+   @Test
    public void testSetDocumentLinksRefusesLinkOfAnotherLinkType() {
       setLinkTypePermissions(linkTypeDao.getLinkType(linkTypeId1), Set.of(new Role(RoleType.Read), new Role(RoleType.DataContribute)), true);
       final LinkInstance foreign = storeLink(linkTypeId2, documentIdsColl1.get(0), documentIdsColl2.get(0), "somebodyElse");
